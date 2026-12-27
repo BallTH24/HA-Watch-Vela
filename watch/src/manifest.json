@@ -1,0 +1,48 @@
+{
+  "package": "com.novalab.hawatch",
+  "name": "HA Watch",
+  "icon": "/common/icon.png",
+  "versionName": "1.0.13",
+  "versionCode": 12,
+  "minPlatformVersion": 1200,
+  "simulationVersion": "default",
+  "deviceTypeList": ["watch"],
+  "features": [
+    { "name": "system.router" },
+    { "name": "system.storage" },
+    { "name": "system.interconnect" },
+    { "name": "system.prompt" },
+    { "name": "system.vibrator" }
+  ],
+  "config": {
+    "logLevel": "off",
+    "designWidth": 480
+  },
+  "display": {
+    "backgroundColor": "#000000"
+  },
+  "router": {
+    "entry": "pages/index",
+    "pages": {
+      "pages/index": {
+        "component": "index",
+        "launchMode": "singleTask"
+      },
+      "pages/climate": {
+        "component": "index"
+      },
+      "pages/fan": {
+        "component": "index"
+      },
+      "pages/vacuum": {
+        "component": "index"
+      },
+      "pages/purifier": {
+        "component": "index"
+      },
+      "pages/sync": {
+        "component": "index"
+      }
+    }
+  }
+}

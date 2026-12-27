@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Main / Release network security policy: HTTPS ONLY.
+  NOTE: Android does NOT support CIDR ranges (like 192.168.0.0/16 or 100.64.0.0/10)
+  in network_security_config.xml. For production / release builds, expose Home Assistant
+  via HTTPS (e.g., Tailscale Serve HTTPS cert on RDK X5 or reverse proxy).
+  For local LAN/Tailscale HTTP testing, use the debug build variant together with the
+  explicit in-app toggle (which still restricts hosts to RFC1918 / 100.64.0.0/10 / .ts.net / .local).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

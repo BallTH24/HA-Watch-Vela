@@ -1,0 +1,425 @@
+<template>
+  <div class="page">
+    <list class="list" id="purifierList">
+      <list-item type="header" class="row-header">
+        <text class="nav-title" onclick="onBack">‹ HA Hub</text>
+      </list-item>
+
+      <!-- Card 1: Hero name + room/type + giant 96x96 Power circle -->
+      <list-item type="hero" class="row-hero">
+        <div class="card hero-card">
+          <div class="hd-meta">
+            <text class="dev-name">{{name}}</text>
+            <text class="dev-room">{{roomText}}</text>
+          </div>
+          <div class="pwr-btn {{isOn ? 'pwr-on' : 'pwr-off'}}" onclick="onTogglePower">
+            <image class="pwr-icon" src="/common/ic_power.png"></image>
+          </div>
+        </div>
+      </list-item>
+
+      <!-- Card 2: PM2.5 Metric (34px big value + 24px secondary label) -->
+      <list-item type="metric" class="row-card">
+        <div class="card metric-card">
+          <text class="pm-big">{{pmText}}</text>
+          <text class="quality-label {{qualityCls}}">{{qualityLabel}}</text>
+        </div>
+      </list-item>
+
+      <!-- Card 3: Modes (3 capsules 108x86, active #0084FF) -->
+      <list-item type="modes" class="row-card">
+        <div class="card ctrl-card">
+          <div class="title-row">
+            <text class="title-muted">โหมด | </text>
+            <text class="title-mode">{{statusSub}}</text>
+          </div>
+          <div class="mode-row">
+            <div class="mode-cap {{isAuto ? 'mode-blue' : ''}}" onclick="onPreset('Auto')">
+              <image class="mode-icon" src="/common/ic_mode_auto.png"></image>
+              <text class="mode-lbl">Auto</text>
+            </div>
+            <div class="mode-cap {{isSleep ? 'mode-blue' : ''}}" onclick="onPreset('Sleep')">
+              <image class="mode-icon" src="/common/ic_mode_sleep.png"></image>
+              <text class="mode-lbl">Sleep</text>
+            </div>
+            <div class="mode-cap {{isFav ? 'mode-blue' : ''}}" onclick="onPreset('Favorite')">
+              <image class="mode-icon" src="/common/ic_mode_fav.png"></image>
+              <text class="mode-lbl">Fav</text>
+            </div>
+          </div>
+        </div>
+      </list-item>
+
+      <list-item type="spacer" class="row-spacer">
+        <div class="spacer-box"></div>
+      </list-item>
+    </list>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+
+const AUTO_ALIASES = ['auto', 'smart']
+const SLEEP_ALIASES = ['sleep', 'silent', 'night']
+const FAV_ALIASES = ['favorite', 'fav', 'manual', 'custom']
+
+export default {
+  public: { eid: '' },
+  private: {
+    entityId: '',
+    name: 'เครื่องฟอกอากาศ',
+    roomText: 'เครื่องฟอกอากาศ',
+    isOn: false,
+    presetModes: [],
+    qualityLabel: '--',
+    qualityCls: 'q-muted',
+    pmText: 'PM2.5 --',
+    isAuto: false,
+    isSleep: false,
+    isFav: false,
+    statusSub: '--',
+    pending: false
+  },
+
+  onInit() {
+    this._hidden = false
+    this._unsub = null
+    this.entityId = this.eid || this.$app.$def.bridge.getActiveEntity()
+  },
+
+  onShow() {
+    this._hidden = false
+    if (!this._unsub) {
+      this._unsub = this.$app.$def.bridge.subscribe(() => {
+        if (!this._hidden) this.refresh()
+      })
+    }
+    this.refresh()
+  },
+
+  onHide() {
+    this._hidden = true
+    this.dropSub()
+  },
+
+  onDestroy() {
+    this._hidden = true
+    this.dropSub()
+  },
+
+  dropSub() {
+    if (this._unsub) {
+      this._unsub()
+      this._unsub = null
+    }
+  },
+
+  refresh() {
+    try {
+      const def = this.$app.$def
+      const item = def.bridge.getItem(this.entityId)
+      this.pending = def.bridge.isEntityPending(this.entityId)
+      if (!item) {
+        this.statusSub = this.pending ? 'กำลังสั่ง...' : 'ไม่พบข้อมูล'
+        return
+      }
+      this.name = item.n || this.entityId
+      this.roomText = item.rm ? item.rm : 'เครื่องฟอกอากาศ'
+      this.isOn = def.proto.isItemActive(item)
+      this.presetModes = Array.isArray(item.pms) ? item.pms : []
+
+      const rawPm = (item.pm !== undefined && item.pm !== null && item.pm !== '')
+        ? item.pm
+        : ((item.pm25 !== undefined && item.pm25 !== null && item.pm25 !== '')
+          ? item.pm25
+          : ((item.pm2_5 !== undefined && item.pm2_5 !== null && item.pm2_5 !== '') ? item.pm2_5 : null))
+
+      if (rawPm !== null) {
+        const q = def.proto.pmQualityLabel(rawPm)
+        this.qualityLabel = q.label
+        this.qualityCls = q.cls
+        this.pmText = 'PM2.5 ' + rawPm
+      } else {
+        this.qualityLabel = this.isOn ? 'กำลังทำงาน' : 'สแตนด์บาย'
+        this.qualityCls = this.isOn ? 'q-good' : 'q-muted'
+        this.pmText = 'PM2.5 --'
+      }
+
+      const m = String(item.md || '').toLowerCase().trim()
+      if (m.indexOf('sleep') >= 0 || m.indexOf('silent') >= 0 || m.indexOf('night') >= 0 ||
+          m.indexOf('สลีป') >= 0 || m.indexOf('นอน') >= 0 || m.indexOf('เงียบ') >= 0) {
+        this.isAuto = false
+        this.isSleep = true
+        this.isFav = false
+      } else if (m.indexOf('auto') >= 0 || m.indexOf('smart') >= 0 ||
+          m.indexOf('อัตโนมัติ') >= 0 || m.indexOf('ออโต้') >= 0) {
+        this.isAuto = true
+        this.isSleep = false
+        this.isFav = false
+      } else if (m.indexOf('fav') >= 0 || m.indexOf('manual') >= 0 || m.indexOf('custom') >= 0 ||
+          m.indexOf('โปรด') >= 0 || m.indexOf('กำหนดเอง') >= 0 || m.indexOf('ที่ชอบ') >= 0) {
+        this.isAuto = false
+        this.isSleep = false
+        this.isFav = true
+      } else {
+        this.isAuto = false
+        this.isSleep = false
+        this.isFav = false
+      }
+
+      this.statusSub = this.pending ? 'กำลังสั่ง...' : (item.md || (this.isOn ? 'กำลังทำงาน' : 'ปิด'))
+    } catch (e) {
+      this.statusSub = 'err'
+    }
+  },
+
+  onTogglePower() {
+    if (!this.entityId || this.pending) return
+    this.pending = true
+    this.statusSub = 'กำลังสั่ง...'
+    const svc = this.isOn ? 'turn_off' : 'turn_on'
+    this.$app.$def.bridge.callService('purifier', svc, this.entityId, null)
+  },
+
+  onPreset(preset) {
+    if (!this.entityId || this.pending) return
+    const aliases = preset === 'Sleep' ? SLEEP_ALIASES : (preset === 'Favorite' ? FAV_ALIASES : AUTO_ALIASES)
+    const target = this.$app.$def.proto.resolvePreset(this.presetModes, preset, aliases)
+    this.pending = true
+    this.statusSub = 'กำลังสั่ง...'
+    this.$app.$def.bridge.callService('purifier', 'set_preset_mode', this.entityId, { preset_mode: target })
+  },
+
+  onBack() {
+    router.back()
+  }
+}
+</script>
+
+<style>
+  .page {
+    width: 480px;
+    height: 480px;
+    background-color: #000000;
+  }
+
+  .list {
+    width: 480px;
+    height: 480px;
+    background-color: #000000;
+  }
+
+  /* Frameless Xiaomi Smart Hub header directly on #000000 */
+  .row-header {
+    width: 480px;
+    height: 98px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding-top: 32px;
+    padding-bottom: 12px;
+  }
+
+  .nav-title {
+    font-size: 28px;
+    line-height: 36px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .card {
+    width: 396px;
+    border-radius: 36px;
+    background-color: #222224;
+  }
+
+  .row-hero {
+    width: 480px;
+    height: 198px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .hero-card {
+    height: 184px;
+    padding-left: 24px;
+    padding-right: 24px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .hd-meta {
+    width: 236px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .dev-name {
+    width: 236px;
+    font-size: 28px;
+    line-height: 36px;
+    font-weight: bold;
+    color: #ffffff;
+    lines: 2;
+    text-overflow: ellipsis;
+  }
+
+  .dev-room {
+    width: 236px;
+    font-size: 22px;
+    line-height: 30px;
+    color: #9e9ea3;
+    margin-top: 6px;
+    lines: 1;
+    text-overflow: ellipsis;
+  }
+
+  .pwr-btn {
+    width: 96px;
+    height: 96px;
+    border-radius: 48px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .pwr-on {
+    background-color: #00d66c;
+  }
+
+  .pwr-off {
+    background-color: #38383a;
+  }
+
+  .pwr-icon {
+    width: 42px;
+    height: 42px;
+  }
+
+  .row-card {
+    width: 480px;
+    height: 182px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .metric-card {
+    height: 168px;
+    padding-left: 24px;
+    padding-right: 24px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .pm-big {
+    font-size: 34px;
+    line-height: 44px;
+    font-weight: bold;
+    color: #ffffff;
+    lines: 1;
+  }
+
+  .quality-label {
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: bold;
+    margin-top: 6px;
+    lines: 1;
+  }
+
+  .q-good { color: #00d66c; }
+  .q-warn { color: #fbbf24; }
+  .q-bad { color: #f87171; }
+  .q-muted { color: #9e9ea3; }
+
+  .ctrl-card {
+    height: 168px;
+    padding-left: 22px;
+    padding-right: 22px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .title-row {
+    width: 352px;
+    height: 34px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    margin-bottom: 14px;
+  }
+
+  .title-muted {
+    font-size: 24px;
+    line-height: 32px;
+    color: #9e9ea3;
+    lines: 1;
+  }
+
+  .title-mode {
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: bold;
+    color: #ffffff;
+    lines: 1;
+  }
+
+  /* 3 capsules (108x86) + 2x14px gaps = 352px exact inner width */
+  .mode-row {
+    width: 352px;
+    height: 86px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .mode-cap {
+    width: 108px;
+    height: 86px;
+    border-radius: 43px;
+    background-color: #38383a;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .mode-blue {
+    background-color: #0084ff;
+  }
+
+  .mode-icon {
+    width: 30px;
+    height: 30px;
+    margin-bottom: 2px;
+  }
+
+  .mode-lbl {
+    font-size: 18px;
+    line-height: 24px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+  }
+
+  .row-spacer {
+    width: 480px;
+    height: 120px;
+  }
+
+  .spacer-box {
+    width: 480px;
+    height: 120px;
+  }
+</style>

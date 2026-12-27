@@ -1,0 +1,423 @@
+<template>
+  <stack class="page">
+    <!-- BandBBS o62 push.jsc pattern: pre-rendered 480x480 bg as fixed child #0 behind content -->
+    <image class="bg-glow" src="/common/glow_push.png"></image>
+    <div class="list-layer">
+      <list class="list" id="syncList">
+        <list-item type="header" class="row-header">
+          <div class="back-btn" onclick="onBack">
+            <text class="back-text">‹ กลับ</text>
+          </div>
+          <text class="hd-title">เชื่อมต่อ</text>
+        </list-item>
+
+        <list-item type="status" class="row-card">
+          <div class="info-cap">
+            <div class="info-row">
+              <text class="k-label">สถานะ Bridge</text>
+              <text class="v-val {{ready ? 'v-ok' : 'v-warn'}}">{{ready ? 'เชื่อมต่อแล้ว' : 'ยังไม่พร้อม'}}</text>
+            </div>
+            <div class="info-row">
+              <text class="k-label">ซิงก์ล่าสุด</text>
+              <text class="v-val">{{lastSyncText}}</text>
+            </div>
+            <div class="info-row">
+              <text class="k-label">Latency</text>
+              <text class="v-val">{{latencyText}}</text>
+            </div>
+            <div class="info-row">
+              <text class="k-label">อุปกรณ์</text>
+              <text class="v-val">{{countText}}</text>
+            </div>
+          </div>
+        </list-item>
+
+        <list-item type="btn" class="row-btn">
+          <div class="cta-cap" onclick="onSyncNow">
+            <image class="cta-icon" src="/common/ic_sync.png"></image>
+            <text class="cta-text">{{syncBtnText}}</text>
+          </div>
+        </list-item>
+
+        <list-item type="diag" class="row-diag">
+          <div class="diag-cap">
+            <text class="diag-title">วินิจฉัย XMS · v{{appVersion}}</text>
+            <text class="diag-line">{{diagLine1}}</text>
+            <text class="diag-line2" show="{{diagLine2 !== ''}}">{{diagLine2}}</text>
+          </div>
+        </list-item>
+
+        <list-item type="spacer" class="row-spacer">
+          <div class="spacer-box"></div>
+        </list-item>
+      </list>
+    </div>
+  </stack>
+</template>
+
+<script>
+import router from '@system.router'
+
+export default {
+  private: {
+    appVersion: '1.0.13',
+    ready: false,
+    lastSyncText: 'ยังไม่เคยซิงก์',
+    latencyText: '-- ms',
+    countText: '0 รายการ',
+    syncBtnText: 'ดึงสถานะใหม่ตอนนี้',
+    diagLine1: 'code -1 · ยังไม่พร้อม',
+    diagLine2: ''
+  },
+
+  onInit() {
+    try {
+      this._hidden = false
+      this._unsub = null
+      this._timer = null
+      if (this.$app && this.$app.$def && this.$app.$def.versionName) {
+        this.appVersion = this.$app.$def.versionName
+      }
+    } catch (e) {
+      this.diagLine1 = 'onInit err'
+      this.diagLine2 = String(e && e.message ? e.message : e)
+    }
+  },
+
+  onShow() {
+    try {
+      this._hidden = false
+      if (!this._unsub) {
+        this._unsub = this.$app.$def.bridge.subscribe((evt) => {
+          try {
+            if (this._hidden) return
+            if (evt && evt.type === 'state') {
+              this.syncBtnText = 'ดึงสถานะใหม่ตอนนี้'
+            }
+            this.refresh()
+          } catch (e) {
+            this.diagLine1 = 'evt err'
+            this.diagLine2 = String(e && e.message ? e.message : e)
+          }
+        })
+      }
+      this.refresh()
+      if (!this._timer) {
+        this._timer = setInterval(() => {
+          if (!this._hidden) this.refresh()
+        }, 5000)
+      }
+    } catch (e) {
+      this.diagLine1 = 'onShow err'
+      this.diagLine2 = String(e && e.message ? e.message : e)
+    }
+  },
+
+  onHide() {
+    this._hidden = true
+    this.cleanup()
+  },
+
+  onDestroy() {
+    this._hidden = true
+    this.cleanup()
+  },
+
+  cleanup() {
+    if (this._timer) {
+      clearInterval(this._timer)
+      this._timer = null
+    }
+    if (this._unsub) {
+      this._unsub()
+      this._unsub = null
+    }
+  },
+
+  formatDiagLines(code, rawErr, p) {
+    if (code === 1006) {
+      return {
+        l1: 'code 1006 · มือถือหลุด',
+        l2: 'ไม่ได้ต่อ Mi Fitness'
+      }
+    }
+    if (code === 1001) {
+      return {
+        l1: 'code 1001 · ยังไม่ต่อ BT',
+        l2: 'เชื่อมบลูทูธกับมือถือ'
+      }
+    }
+    if (code === 204) {
+      return {
+        l1: 'code 204 · ไม่พบแอป',
+        l2: 'เปิดแอปมือถือเพื่อซิงก์'
+      }
+    }
+    if (code === 202) {
+      return {
+        l1: 'code 202 · ข้อมูลผิด',
+        l2: 'invalid data'
+      }
+    }
+    const hint = p.errHintThai(code, '')
+    let l1 = code >= 0 ? ('code ' + code + ' · ' + hint) : hint
+    if (l1.length > 26) l1 = l1.slice(0, 26)
+    let l2 = ''
+    if (rawErr) {
+      const s = typeof rawErr === 'string' ? rawErr : p.formatErr(rawErr, code, '')
+      if (s && s.indexOf('code ' + code) !== 0) {
+        l2 = s.length > 46 ? (s.slice(0, 43) + '...') : s
+      }
+    }
+    return { l1: l1, l2: l2 }
+  },
+
+  refresh() {
+    try {
+      const def = this.$app.$def
+      const bridge = def.bridge
+      const p = def.proto
+      if (def.versionName) this.appVersion = def.versionName
+      const lastSyncMs = bridge.getLastSyncAt()
+      const recentSync = lastSyncMs > 0 && (Date.now() - lastSyncMs) < 120000
+      this.ready = bridge.isReady() || recentSync
+      this.lastSyncText = p.formatAgo(bridge.getStateTs())
+      const lat = bridge.getLastLatencyMs()
+      this.latencyText = lat > 0 ? (lat + ' ms') : '-- ms'
+      const items = bridge.getItems()
+      this.countText = (items ? items.length : 0) + ' รายการ'
+      const code = bridge.getDiagCode()
+      const rawErr = (this.ready && code === 0) ? '' : bridge.getLastError()
+      const diag = this.formatDiagLines(code, rawErr, p)
+      this.diagLine1 = diag.l1
+      this.diagLine2 = (this.ready && code === 0) ? '' : diag.l2
+    } catch (e) {
+      this.diagLine1 = 'refresh err'
+      this.diagLine2 = String(e && e.message ? e.message : e)
+    }
+  },
+
+  onSyncNow() {
+    try {
+      this.syncBtnText = 'กำลังซิงก์...'
+      this.$app.$def.bridge.requestState(false)
+    } catch (e) {
+      this.syncBtnText = 'ดึงสถานะใหม่ตอนนี้'
+      this.diagLine1 = 'sync err'
+      this.diagLine2 = String(e && e.message ? e.message : e)
+    }
+  },
+
+  onBack() {
+    router.back()
+  }
+}
+</script>
+
+<style>
+  .page {
+    width: 480px;
+    height: 480px;
+    background-color: #000000;
+  }
+
+  .bg-glow {
+    width: 480px;
+    height: 480px;
+  }
+
+  .list-layer {
+    width: 480px;
+    height: 480px;
+    background-color: transparent;
+  }
+
+  .list {
+    width: 480px;
+    height: 480px;
+    background-color: transparent;
+  }
+
+  /* Shifted slightly lower and centered clear of Watch S4 top-left curve */
+  .row-header {
+    width: 480px;
+    height: 112px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding-top: 26px;
+    padding-bottom: 6px;
+  }
+
+  .back-btn {
+    width: 116px;
+    height: 40px;
+    border-radius: 20px;
+    background-color: #38383a;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 4px;
+  }
+
+  .back-text {
+    font-size: 18px;
+    line-height: 26px;
+    color: #ffffff;
+    font-weight: bold;
+  }
+
+  .hd-title {
+    font-size: 26px;
+    line-height: 36px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+  }
+
+  .row-card {
+    width: 480px;
+    height: 162px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .info-cap {
+    width: 392px;
+    height: 152px;
+    border-radius: 36px;
+    background-color: #222224;
+    flex-direction: column;
+    justify-content: center;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .info-row {
+    width: 344px;
+    height: 33px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .k-label {
+    font-size: 19px;
+    line-height: 28px;
+    color: #9e9ea3;
+  }
+
+  .v-val {
+    font-size: 19px;
+    line-height: 28px;
+    font-weight: bold;
+    color: #ffffff;
+  }
+
+  .v-ok {
+    color: #00d66c;
+  }
+
+  .v-warn {
+    color: #fbbf24;
+  }
+
+  .row-btn {
+    width: 480px;
+    height: 92px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .cta-cap {
+    width: 360px;
+    height: 78px;
+    border-radius: 39px;
+    background-color: #0a66d6;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  .cta-icon {
+    width: 28px;
+    height: 28px;
+    margin-right: 10px;
+  }
+
+  .cta-text {
+    font-size: 22px;
+    line-height: 36px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+  }
+
+  .row-diag {
+    width: 480px;
+    height: 128px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .diag-cap {
+    width: 288px;
+    height: 116px;
+    border-radius: 30px;
+    background-color: #222224;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding-left: 14px;
+    padding-right: 14px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .diag-title {
+    width: 260px;
+    font-size: 18px;
+    line-height: 26px;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.92);
+    text-align: center;
+    lines: 1;
+  }
+
+  .diag-line {
+    width: 260px;
+    font-size: 16px;
+    line-height: 24px;
+    color: rgba(255, 255, 255, 0.78);
+    lines: 1;
+    text-overflow: ellipsis;
+    text-align: center;
+  }
+
+  .diag-line2 {
+    width: 260px;
+    font-size: 15px;
+    line-height: 22px;
+    color: rgba(255, 255, 255, 0.68);
+    lines: 2;
+    text-overflow: ellipsis;
+    text-align: center;
+  }
+
+  .row-spacer {
+    width: 480px;
+    height: 96px;
+  }
+
+  .spacer-box {
+    width: 480px;
+    height: 96px;
+  }
+</style>

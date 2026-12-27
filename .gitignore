@@ -1,0 +1,35 @@
+# Signing & secrets (NEVER commit)
+sign/
+watch/sign/
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+signing.env
+local.properties
+keystore.properties
+
+# Node / Vela QuickApp
+node_modules/
+watch/node_modules/
+watch/build/
+watch/dist/
+*.rpk
+npm-debug.log*
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+android/.idea/
+*.iml
+*.apk
+*.aab
+
+# OS / IDE / Python
+.DS_Store
+__pycache__/
+*.pyc
+.vscode/

@@ -1,0 +1,423 @@
+<template>
+  <div class="page">
+    <list class="list" id="vacList">
+      <list-item type="header" class="row-header">
+        <text class="nav-title" onclick="onBack">‹ HA Hub</text>
+      </list-item>
+
+      <!-- Card 1: Hero name + room/type + giant 96x96 Start/Pause Power circle -->
+      <list-item type="hero" class="row-hero">
+        <div class="card hero-card">
+          <div class="hd-meta">
+            <text class="dev-name">{{name}}</text>
+            <text class="dev-room">{{roomText}}</text>
+          </div>
+          <div class="pwr-btn {{isCleaning ? 'pwr-on' : 'pwr-off'}}" onclick="onToggleClean">
+            <image class="pwr-icon" src="/common/ic_power.png"></image>
+          </div>
+        </div>
+      </list-item>
+
+      <!-- Card 2: Battery (34px big value) + status label (24px) + flat green bar -->
+      <list-item type="metric" class="row-card">
+        <div class="card metric-card">
+          <text class="batt-big">{{battText}}</text>
+          <text class="state-sub">{{stateText}}</text>
+          <div class="prog-track">
+            <div class="prog-fill {{fillCls}}" show="{{fillCls !== 'pb-0'}}"></div>
+          </div>
+        </div>
+      </list-item>
+
+      <!-- Card 3: 3 capsule command buttons (108x86, active #0084FF) -->
+      <list-item type="actions" class="row-card">
+        <div class="card ctrl-card">
+          <div class="title-row">
+            <text class="title-muted">คำสั่ง | </text>
+            <text class="title-mode">{{stateText}}</text>
+          </div>
+          <div class="act-row">
+            <div class="act-cap {{isCleaning ? 'mode-blue' : ''}}" onclick="onAction('start')">
+              <text class="act-text">เริ่มดูด</text>
+            </div>
+            <div class="act-cap {{isPaused ? 'mode-blue' : ''}}" onclick="onAction('pause')">
+              <text class="act-text">พัก</text>
+            </div>
+            <div class="act-cap {{isReturning ? 'mode-blue' : ''}}" onclick="onAction('return_to_base')">
+              <text class="act-text">กลับแท่น</text>
+            </div>
+          </div>
+        </div>
+      </list-item>
+
+      <list-item type="spacer" class="row-spacer">
+        <div class="spacer-box"></div>
+      </list-item>
+    </list>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+
+export default {
+  public: { eid: '' },
+  private: {
+    entityId: '',
+    name: 'หุ่นยนต์ดูดฝุ่น',
+    roomText: 'หุ่นยนต์ดูดฝุ่น',
+    isCleaning: false,
+    isPaused: false,
+    isReturning: false,
+    stateText: '--',
+    battText: '--%',
+    fillCls: 'pb-0',
+    pending: false
+  },
+
+  onInit() {
+    this._hidden = false
+    this._unsub = null
+    this.entityId = this.eid || this.$app.$def.bridge.getActiveEntity()
+  },
+
+  onShow() {
+    this._hidden = false
+    if (!this._unsub) {
+      this._unsub = this.$app.$def.bridge.subscribe(() => {
+        if (!this._hidden) this.refresh()
+      })
+    }
+    this.refresh()
+  },
+
+  onHide() {
+    this._hidden = true
+    this.dropSub()
+  },
+
+  onDestroy() {
+    this._hidden = true
+    this.dropSub()
+  },
+
+  dropSub() {
+    if (this._unsub) {
+      this._unsub()
+      this._unsub = null
+    }
+  },
+
+  refresh() {
+    try {
+      const def = this.$app.$def
+      const item = def.bridge.getItem(this.entityId)
+      this.pending = def.bridge.isEntityPending(this.entityId)
+      if (!item) {
+        this.stateText = this.pending ? 'กำลังสั่ง...' : 'ไม่พบข้อมูล'
+        this.battText = '--%'
+        this.fillCls = 'pb-0'
+        return
+      }
+      this.name = item.n || this.entityId
+      this.roomText = item.rm ? item.rm : 'หุ่นยนต์ดูดฝุ่น'
+      const st = String(item.st || '').toLowerCase().trim()
+      const th = String(def.proto.stateLabelThai(item) || '').trim()
+      if (st === 'cleaning' || th.indexOf('กำลังดูด') >= 0) {
+        this.isCleaning = true
+        this.isPaused = false
+        this.isReturning = false
+      } else if (st === 'paused' || th.indexOf('หยุดพัก') >= 0 || th.indexOf('พัก') >= 0) {
+        this.isCleaning = false
+        this.isPaused = true
+        this.isReturning = false
+      } else if (st === 'docked' || st === 'charging' || st === 'returning' ||
+          th.indexOf('กำลังชาร์จ') >= 0 || th.indexOf('กลับแท่น') >= 0) {
+        this.isCleaning = false
+        this.isPaused = false
+        this.isReturning = true
+      } else {
+        this.isCleaning = false
+        this.isPaused = false
+        this.isReturning = false
+      }
+      this.stateText = this.pending ? 'กำลังสั่ง...' : th
+      const b = Number(item.v)
+      if (!isNaN(b) && b >= 0) {
+        const pct = Math.round(def.proto.clamp(b, 0, 100))
+        this.battText = pct + '%'
+        this.fillCls = def.proto.progressClass(pct, 0, 100)
+      } else {
+        this.battText = '--%'
+        this.fillCls = 'pb-0'
+      }
+    } catch (e) {
+      this.stateText = 'err'
+    }
+  },
+
+  onToggleClean() {
+    this.onAction(this.isCleaning ? 'pause' : 'start')
+  },
+
+  onAction(service) {
+    if (!this.entityId || this.pending) return
+    this.pending = true
+    this.stateText = 'กำลังสั่ง...'
+    this.$app.$def.bridge.callService('vacuum', service, this.entityId, null)
+  },
+
+  onBack() {
+    router.back()
+  }
+}
+</script>
+
+<style>
+  .page {
+    width: 480px;
+    height: 480px;
+    background-color: #000000;
+  }
+
+  .list {
+    width: 480px;
+    height: 480px;
+    background-color: #000000;
+  }
+
+  /* Frameless Xiaomi Smart Hub header directly on #000000 */
+  .row-header {
+    width: 480px;
+    height: 98px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding-top: 32px;
+    padding-bottom: 12px;
+  }
+
+  .nav-title {
+    font-size: 28px;
+    line-height: 36px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .card {
+    width: 396px;
+    border-radius: 36px;
+    background-color: #222224;
+  }
+
+  .row-hero {
+    width: 480px;
+    height: 198px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .hero-card {
+    height: 184px;
+    padding-left: 22px;
+    padding-right: 22px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .hd-meta {
+    flex: 1;
+    padding-right: 16px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .dev-name {
+    width: 240px;
+    font-size: 25px;
+    line-height: 32px;
+    font-weight: bold;
+    color: #ffffff;
+    lines: 2;
+    text-overflow: ellipsis;
+  }
+
+  .dev-room {
+    width: 240px;
+    font-size: 21px;
+    line-height: 28px;
+    color: #9e9ea3;
+    margin-top: 6px;
+    lines: 1;
+    text-overflow: ellipsis;
+  }
+
+  .pwr-btn {
+    width: 96px;
+    height: 96px;
+    border-radius: 48px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .pwr-on {
+    background-color: #00d66c;
+  }
+
+  .pwr-off {
+    background-color: #38383a;
+  }
+
+  .pwr-icon {
+    width: 42px;
+    height: 42px;
+  }
+
+  .row-card {
+    width: 480px;
+    height: 182px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .metric-card {
+    height: 168px;
+    padding-left: 24px;
+    padding-right: 24px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .batt-big {
+    font-size: 34px;
+    line-height: 42px;
+    font-weight: bold;
+    color: #00d66c;
+    lines: 1;
+  }
+
+  .state-sub {
+    font-size: 24px;
+    line-height: 32px;
+    color: #9e9ea3;
+    margin-top: 4px;
+    margin-bottom: 14px;
+    lines: 1;
+  }
+
+  /* Pure flat solid track (NO border/gradient/ticks) so Watch S4 never renders vertical stripes */
+  .prog-track {
+    width: 348px;
+    height: 18px;
+    border-radius: 9px;
+    background-color: #323235;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .prog-fill {
+    height: 18px;
+    border-radius: 9px;
+    background-color: #00d66c;
+  }
+
+  .pb-0 { width: 0px; }
+  .pb-10 { width: 35px; }
+  .pb-20 { width: 70px; }
+  .pb-25 { width: 87px; }
+  .pb-33 { width: 115px; }
+  .pb-40 { width: 139px; }
+  .pb-50 { width: 174px; }
+  .pb-60 { width: 209px; }
+  .pb-67 { width: 233px; }
+  .pb-75 { width: 261px; }
+  .pb-80 { width: 278px; }
+  .pb-90 { width: 313px; }
+  .pb-100 { width: 348px; }
+
+  .ctrl-card {
+    height: 168px;
+    padding-left: 22px;
+    padding-right: 22px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .title-row {
+    width: 352px;
+    height: 34px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    margin-bottom: 14px;
+  }
+
+  .title-muted {
+    font-size: 24px;
+    line-height: 32px;
+    color: #9e9ea3;
+    lines: 1;
+  }
+
+  .title-mode {
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: bold;
+    color: #ffffff;
+    lines: 1;
+  }
+
+  /* 3 capsules (108x86) + 2x14px gaps = 352px exact inner width */
+  .act-row {
+    width: 352px;
+    height: 86px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .act-cap {
+    width: 108px;
+    height: 86px;
+    border-radius: 43px;
+    background-color: #38383a;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .mode-blue {
+    background-color: #0084ff;
+  }
+
+  .act-text {
+    font-size: 21px;
+    line-height: 28px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+  }
+
+  .row-spacer {
+    width: 480px;
+    height: 120px;
+  }
+
+  .spacer-box {
+    width: 480px;
+    height: 120px;
+  }
+</style>

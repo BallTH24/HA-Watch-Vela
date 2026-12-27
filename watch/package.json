@@ -1,0 +1,19 @@
+{
+  "name": "ha-watch-vela",
+  "version": "1.0.0",
+  "description": "Home Assistant controller Vela QuickApp for Xiaomi Watch S4 (XMS Bridge)",
+  "scripts": {
+    "build": "aiot build --enable-jsc --drop-console true",
+    "release": "aiot release --enable-jsc --drop-console true",
+    "server": "aiot server --watch"
+  },
+  "devDependencies": {
+    "@aiot-toolkit/jsc": "^1.0.10",
+    "adm-zip": "0.4.4",
+    "aiot-toolkit": "^2.0.5",
+    "hap-toolkit": "^2.1.1"
+  },
+  "browserslist": [
+    "chrome 65"
+  ]
+}

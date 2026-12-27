@@ -1,0 +1,751 @@
+<template>
+  <stack class="page">
+    <!-- BandBBS o62 rule: fixed node order in <stack> using show= (NEVER if=)
+         so 480x480 glow_push.png never jumps above <list> during DOM diff. -->
+    <image class="bg-glow" src="/common/glow_push.png" show="{{viewMode === 'empty'}}"></image>
+
+    <div class="list-layer">
+      <list class="list" id="hubList">
+        <list-item type="header" class="row-header">
+          <text class="hd-clock">{{clockText}}</text>
+          <div class="hd-row">
+            <div class="hd-side-spacer"></div>
+            <text class="hd-title">HA Hub</text>
+            <div class="more-btn" onclick="onTapSync">
+              <div class="more-dot"></div>
+              <div class="more-dot"></div>
+              <div class="more-dot"></div>
+            </div>
+          </div>
+        </list-item>
+
+        <list-item type="loading" class="row-center" if="{{viewMode === 'loading'}}">
+          <div class="center-box">
+            <text class="loading-text">กำลังโหลดอุปกรณ์...</text>
+          </div>
+        </list-item>
+
+        <list-item type="empty" class="row-center" if="{{viewMode === 'empty'}}">
+          <div class="center-box">
+            <image class="empty-icon" src="/common/ic_sync.png"></image>
+            <text class="empty-title">{{emptyTitle}}</text>
+            <text class="empty-sub">{{emptySub}}</text>
+            <div class="sync-cta" onclick="onTapSync">
+              <text class="sync-cta-text">เปิดหน้าเชื่อมต่อ</text>
+            </div>
+          </div>
+        </list-item>
+
+        <!-- 1–4 devices: large 2x2 circles (148px, icon 84px, optional badge if duplicate icon) -->
+        <list-item type="grid2-row" class="row-grid2" for="{{(gi, pair) in grid2Rows}}" if="{{viewMode === 'grid2'}}">
+          <div class="grid2-pair">
+            <stack class="hub2-circle {{pair.left.pending ? 'circle-pending' : ''}}" onclick="onTapById(pair.left.id)">
+              <div class="hub2-inner">
+                <image class="hub2-icon" src="{{pair.left.icon}}"></image>
+                <div class="hub2-dot {{pair.left.active ? 'dot-on' : 'dot-off'}}"></div>
+              </div>
+              <div class="hub2-badge-wrap" show="{{pair.left.badge !== ''}}">
+                <div class="dup-badge">
+                  <text class="dup-badge-text">{{pair.left.badge}}</text>
+                </div>
+              </div>
+            </stack>
+
+            <stack class="hub2-circle {{pair.right.pending ? 'circle-pending' : ''}}" if="{{pair.right}}" onclick="onTapById(pair.right.id)">
+              <div class="hub2-inner">
+                <image class="hub2-icon" src="{{pair.right.icon}}"></image>
+                <div class="hub2-dot {{pair.right.active ? 'dot-on' : 'dot-off'}}"></div>
+              </div>
+              <div class="hub2-badge-wrap" show="{{pair.right.badge !== ''}}">
+                <div class="dup-badge">
+                  <text class="dup-badge-text">{{pair.right.badge}}</text>
+                </div>
+              </div>
+            </stack>
+            <div class="hub2-spacer" if="{{!pair.right}}"></div>
+          </div>
+        </list-item>
+
+        <!-- 5+ devices: scrollable 3-column circular grid (120px, icon 66px, gap 8px) -->
+        <list-item type="grid3-row" class="row-grid3" for="{{(ti, row) in grid3Rows}}" if="{{viewMode === 'grid3'}}">
+          <div class="grid3-trio">
+            <stack class="hub3-circle {{row.a.pending ? 'circle-pending' : ''}}" onclick="onTapById(row.a.id)">
+              <div class="hub3-inner">
+                <image class="hub3-icon" src="{{row.a.icon}}"></image>
+                <div class="hub3-dot {{row.a.active ? 'dot-on' : 'dot-off'}}"></div>
+              </div>
+              <div class="hub3-badge-wrap" show="{{row.a.badge !== ''}}">
+                <div class="dup-badge-sm">
+                  <text class="dup-badge-text">{{row.a.badge}}</text>
+                </div>
+              </div>
+            </stack>
+
+            <stack class="hub3-circle {{row.b.pending ? 'circle-pending' : ''}}" if="{{row.b}}" onclick="onTapById(row.b.id)">
+              <div class="hub3-inner">
+                <image class="hub3-icon" src="{{row.b.icon}}"></image>
+                <div class="hub3-dot {{row.b.active ? 'dot-on' : 'dot-off'}}"></div>
+              </div>
+              <div class="hub3-badge-wrap" show="{{row.b.badge !== ''}}">
+                <div class="dup-badge-sm">
+                  <text class="dup-badge-text">{{row.b.badge}}</text>
+                </div>
+              </div>
+            </stack>
+            <div class="hub3-spacer" if="{{!row.b}}"></div>
+
+            <stack class="hub3-circle {{row.c.pending ? 'circle-pending' : ''}}" if="{{row.c}}" onclick="onTapById(row.c.id)">
+              <div class="hub3-inner">
+                <image class="hub3-icon" src="{{row.c.icon}}"></image>
+                <div class="hub3-dot {{row.c.active ? 'dot-on' : 'dot-off'}}"></div>
+              </div>
+              <div class="hub3-badge-wrap" show="{{row.c.badge !== ''}}">
+                <div class="dup-badge-sm">
+                  <text class="dup-badge-text">{{row.c.badge}}</text>
+                </div>
+              </div>
+            </stack>
+            <div class="hub3-spacer" if="{{!row.c}}"></div>
+          </div>
+        </list-item>
+
+        <list-item type="footer" class="row-footer" if="{{viewMode === 'grid2' || viewMode === 'grid3'}}">
+          <div class="foot-btn" onclick="onTapSync">
+            <div class="conn-dot {{connOk ? 'dot-green' : 'dot-amber'}}"></div>
+            <text class="foot-text">{{syncFootText}}</text>
+          </div>
+        </list-item>
+
+        <list-item type="spacer" class="row-spacer">
+          <div class="spacer-box"></div>
+        </list-item>
+      </list>
+    </div>
+  </stack>
+</template>
+
+<script>
+import router from '@system.router'
+
+export default {
+  private: {
+    clockText: '--:--',
+    connOk: false,
+    // Strict state machine: 'loading' | 'empty' | 'grid2' | 'grid3'
+    viewMode: 'loading',
+    emptyTitle: 'ยังไม่เชื่อมต่อมือถือ',
+    emptySub: 'เปิดแอป HA Watch Bridge บนมือถือเพื่อซิงก์',
+    syncFootText: 'แตะเพื่อซิงก์ล่าสุด',
+    grid2Rows: [],
+    grid3Rows: []
+  },
+
+  onInit() {
+    try {
+      this._hidden = false
+      this._unsub = null
+      this._clockTimer = null
+      this._loadTimer = null
+      this._loadTimedOut = false
+    } catch (e) {
+      this.viewMode = 'empty'
+      this.emptyTitle = 'เริ่มต้นหน้าไม่สำเร็จ'
+      this.emptySub = String(e && e.message ? e.message : e)
+    }
+  },
+
+  onShow() {
+    try {
+      this._hidden = false
+      this.ensureSub()
+      this.startLoadTimeout()
+      this.refresh()
+      this.startClock()
+    } catch (e) {
+      this.viewMode = 'empty'
+      this.emptyTitle = 'โหลดหน้าไม่สำเร็จ'
+      this.emptySub = String(e && e.message ? e.message : e)
+    }
+  },
+
+  onHide() {
+    this._hidden = true
+    this.stopClock()
+    this.stopLoadTimeout()
+    this.dropSub()
+  },
+
+  onDestroy() {
+    this._hidden = true
+    this.stopClock()
+    this.stopLoadTimeout()
+    this.dropSub()
+  },
+
+  ensureSub() {
+    if (this._unsub) return
+    this._unsub = this.$app.$def.bridge.subscribe(() => {
+      if (!this._hidden) this.refresh()
+    })
+  },
+
+  dropSub() {
+    if (this._unsub) {
+      this._unsub()
+      this._unsub = null
+    }
+  },
+
+  startLoadTimeout() {
+    if (this._loadTimer || this._loadTimedOut) return
+    if (this.$app.$def.bridge.hasLoadedOnce()) return
+    this._loadTimer = setTimeout(() => {
+      this._loadTimer = null
+      this._loadTimedOut = true
+      if (!this._hidden) this.refresh()
+    }, 3500)
+  },
+
+  stopLoadTimeout() {
+    if (this._loadTimer) {
+      clearTimeout(this._loadTimer)
+      this._loadTimer = null
+    }
+  },
+
+  startClock() {
+    if (this._clockTimer) return
+    const p = this.$app.$def.proto
+    this.clockText = p.formatClock(new Date())
+    this._clockTimer = setInterval(() => {
+      if (this._hidden) return
+      const next = p.formatClock(new Date())
+      if (next !== this.clockText) this.clockText = next
+      if (this.viewMode === 'grid2' || this.viewMode === 'grid3') {
+        const b = this.$app.$def.bridge
+        this.syncFootText = 'ซิงก์: ' + p.formatAgo(b.getStateTs())
+        this.connOk = this.computeConnOk(b)
+      }
+    }, 15000)
+  },
+
+  stopClock() {
+    if (this._clockTimer) {
+      clearInterval(this._clockTimer)
+      this._clockTimer = null
+    }
+  },
+
+  computeConnOk(bridge) {
+    if (bridge.isReady()) return true
+    const lastSyncMs = bridge.getLastSyncAt()
+    if (lastSyncMs > 0 && (Date.now() - lastSyncMs) < 120000) return true
+    const stateTsSec = bridge.getStateTs()
+    if (stateTsSec > 0 && (Math.floor(Date.now() / 1000) - stateTsSec) < 120) return true
+    return false
+  },
+
+  refresh() {
+    try {
+      const def = this.$app.$def
+      const bridge = def.bridge
+      const p = def.proto
+      this.clockText = p.formatClock(new Date())
+      this.connOk = this.computeConnOk(bridge)
+
+      const raw = bridge.getItems()
+      const loaded = bridge.hasLoadedOnce()
+
+      if (!raw || raw.length === 0) {
+        this.grid2Rows = []
+        this.grid3Rows = []
+        if (!loaded && !this._loadTimedOut) {
+          this.viewMode = 'loading'
+        } else {
+          this.stopLoadTimeout()
+          this.viewMode = 'empty'
+          const err = bridge.getLastError()
+          this.emptyTitle = this.connOk ? 'ยังไม่มีอุปกรณ์' : 'ยังไม่เชื่อมต่อมือถือ'
+          this.emptySub = err
+            ? p.formatErr(err, bridge.getDiagCode())
+            : (this.connOk ? 'เลือกอุปกรณ์ในแอปมือถือแล้วกดซิงก์' : 'เปิดแอป HA Watch Bridge บนมือถือแล้วกดเชื่อมต่อ')
+        }
+        return
+      }
+
+      this.stopLoadTimeout()
+      this.syncFootText = 'ซิงก์: ' + p.formatAgo(bridge.getStateTs())
+
+      const items = []
+      const iconCounts = {}
+      for (let i = 0; i < raw.length; i++) {
+        const it = raw[i]
+        if (!it || !it.id) continue
+        const k = it.k || 'switch'
+        const name = String(it.n || it.id).trim()
+        const icon = p.iconForKind(k, it.id, name)
+        iconCounts[icon] = (iconCounts[icon] || 0) + 1
+        items.push({
+          id: it.id,
+          name: name,
+          icon: icon,
+          active: p.isItemActive(it),
+          pending: bridge.isEntityPending(it.id),
+          badge: ''
+        })
+      }
+
+      // Only add tiny corner badges when 2+ items share the same icon
+      const seenSeq = {}
+      const usedBadges = {}
+      for (let i = 0; i < items.length; i++) {
+        const icon = items[i].icon
+        if (iconCounts[icon] <= 1) continue
+        seenSeq[icon] = (seenSeq[icon] || 0) + 1
+        if (!usedBadges[icon]) usedBadges[icon] = {}
+        const nm = items[i].name
+        const m = nm.match(/(?:\s+|#|-|_)([0-9]{1,2}|[A-Za-z])$/)
+        let lbl = m && m[1] ? m[1].toUpperCase() : ''
+        if (!lbl || usedBadges[icon][lbl]) {
+          lbl = String(seenSeq[icon])
+        }
+        usedBadges[icon][lbl] = true
+        items[i].badge = lbl
+      }
+
+      if (items.length <= 4) {
+        const pairs = []
+        for (let j = 0; j < items.length; j += 2) {
+          pairs.push({
+            left: items[j],
+            right: j + 1 < items.length ? items[j + 1] : null
+          })
+        }
+        this.grid2Rows = pairs
+        this.grid3Rows = []
+        this.viewMode = 'grid2'
+      } else {
+        const trios = []
+        for (let j = 0; j < items.length; j += 3) {
+          trios.push({
+            a: items[j],
+            b: j + 1 < items.length ? items[j + 1] : null,
+            c: j + 2 < items.length ? items[j + 2] : null
+          })
+        }
+        this.grid3Rows = trios
+        this.grid2Rows = []
+        this.viewMode = 'grid3'
+      }
+    } catch (e) {
+      this.grid2Rows = []
+      this.grid3Rows = []
+      this.viewMode = 'empty'
+      this.emptyTitle = 'แสดงผลอุปกรณ์ไม่สำเร็จ'
+      this.emptySub = String(e && e.message ? e.message : e)
+    }
+  },
+
+  onTapById(entityId) {
+    if (!entityId) return
+    const def = this.$app.$def
+    const bridge = def.bridge
+    const p = def.proto
+    const item = bridge.getItem(entityId)
+    if (!item || bridge.isEntityPending(entityId)) return
+    const k = item.k || 'switch'
+
+    if (p.isToggleKind(k)) {
+      bridge.callService(k, 'toggle', entityId, null)
+      return
+    }
+
+    if (p.hasDetailPage(k)) {
+      bridge.vibrateShort()
+      bridge.setActiveEntity(entityId)
+      router.push({ uri: p.pageForKind(k), params: { eid: entityId } })
+    }
+  },
+
+  onTapRefresh() {
+    this.$app.$def.bridge.requestState(false)
+    this.syncFootText = 'กำลังซิงก์...'
+  },
+
+  onTapSync() {
+    this.$app.$def.bridge.vibrateShort()
+    router.push({ uri: 'pages/sync' })
+  }
+}
+</script>
+
+<style>
+  .page {
+    width: 480px;
+    height: 480px;
+    background-color: #000000;
+  }
+
+  .bg-glow {
+    width: 480px;
+    height: 480px;
+  }
+
+  .list-layer {
+    width: 480px;
+    height: 480px;
+    background-color: transparent;
+  }
+
+  .list {
+    width: 480px;
+    height: 480px;
+    background-color: transparent;
+  }
+
+  /* Symmetric centered header: clock 20+26+8=54 -> hd-row 52px centered at y≈80px,
+     width 292px ([64px spacer] + [flex:1 title] + [64x52 •••]) clear of 466x466 top curve */
+  .row-header {
+    width: 480px;
+    height: 116px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding-top: 20px;
+    padding-bottom: 10px;
+  }
+
+  .hd-clock {
+    width: 480px;
+    height: 26px;
+    font-size: 22px;
+    line-height: 26px;
+    color: #9e9ea3;
+    font-weight: bold;
+    text-align: center;
+  }
+
+  .hd-row {
+    width: 292px;
+    height: 52px;
+    margin-top: 8px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .hd-side-spacer {
+    width: 64px;
+    height: 52px;
+    flex-shrink: 0;
+  }
+
+  .conn-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 5px;
+    margin-right: 8px;
+    flex-shrink: 0;
+  }
+
+  .dot-green {
+    background-color: #00d66c;
+  }
+
+  .dot-amber {
+    background-color: #f59e0b;
+  }
+
+  .hd-title {
+    flex: 1;
+    font-size: 29px;
+    line-height: 36px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+    lines: 1;
+  }
+
+  .more-btn {
+    width: 64px;
+    height: 52px;
+    border-radius: 26px;
+    background-color: #28282b;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .more-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 4px;
+    background-color: #ffffff;
+    margin-left: 3px;
+    margin-right: 3px;
+  }
+
+  .row-center {
+    width: 480px;
+    height: 276px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .center-box {
+    width: 340px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .loading-text {
+    font-size: 24px;
+    line-height: 34px;
+    color: rgba(255, 255, 255, 0.85);
+    text-align: center;
+  }
+
+  .empty-icon {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 12px;
+  }
+
+  .empty-title {
+    font-size: 26px;
+    line-height: 36px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+  }
+
+  .empty-sub {
+    font-size: 19px;
+    line-height: 28px;
+    color: rgba(255, 255, 255, 0.78);
+    text-align: center;
+    margin-top: 6px;
+  }
+
+  .sync-cta {
+    width: 264px;
+    height: 64px;
+    border-radius: 32px;
+    background-color: #0a66d6;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    margin-top: 16px;
+  }
+
+  .sync-cta-text {
+    font-size: 22px;
+    line-height: 32px;
+    font-weight: bold;
+    color: #ffffff;
+  }
+
+  /* 1–4 devices: large 2x2 circles (148px, neutral #28282b, gap 12px, icon 84px) */
+  .row-grid2 {
+    width: 480px;
+    height: 154px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .grid2-pair {
+    width: 308px;
+    height: 148px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .hub2-circle {
+    width: 148px;
+    height: 148px;
+    border-radius: 74px;
+    background-color: #28282b;
+  }
+
+  .hub2-inner {
+    width: 148px;
+    height: 148px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding-top: 8px;
+  }
+
+  .hub2-badge-wrap {
+    width: 148px;
+    height: 148px;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: flex-start;
+    padding-top: 22px;
+    padding-right: 22px;
+  }
+
+  .dup-badge {
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+    background-color: #38383a;
+    border: 1px solid #5e5e62;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .dup-badge-sm {
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background-color: #38383a;
+    border: 1px solid #5e5e62;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .dup-badge-text {
+    font-size: 15px;
+    line-height: 20px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+  }
+
+  .hub2-spacer {
+    width: 148px;
+    height: 148px;
+  }
+
+  .hub2-icon {
+    width: 84px;
+    height: 84px;
+  }
+
+  .hub2-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    margin-top: 6px;
+  }
+
+  /* 5+ devices: 3-column circular grid (120px, neutral #28282b, gap 8px, icon 66px)
+     Total height: 116 + 128 + 128 + 48 = 420px (fits comfortably in 466x466) */
+  .row-grid3 {
+    width: 480px;
+    height: 128px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .grid3-trio {
+    width: 376px;
+    height: 120px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .hub3-circle {
+    width: 120px;
+    height: 120px;
+    border-radius: 60px;
+    background-color: #28282b;
+  }
+
+  .hub3-inner {
+    width: 120px;
+    height: 120px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding-top: 6px;
+  }
+
+  .hub3-badge-wrap {
+    width: 120px;
+    height: 120px;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: flex-start;
+    padding-top: 15px;
+    padding-right: 15px;
+  }
+
+  .hub3-spacer {
+    width: 120px;
+    height: 120px;
+  }
+
+  .hub3-icon {
+    width: 66px;
+    height: 66px;
+  }
+
+  .hub3-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    margin-top: 6px;
+  }
+
+  .circle-pending {
+    background-color: #0e243f;
+    border: 5px solid #0084ff;
+  }
+
+  .dot-on {
+    background-color: #00d66c;
+  }
+
+  /* Transparent when OFF so dot is visually hidden without shifting icon center */
+  .dot-off {
+    background-color: transparent;
+  }
+
+  /* Borderless sync status row directly on #000000, tappable -> opens pages/sync */
+  .row-footer {
+    width: 480px;
+    height: 44px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .foot-btn {
+    height: 38px;
+    padding-left: 16px;
+    padding-right: 16px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    background-color: transparent;
+  }
+
+  .foot-text {
+    font-size: 20px;
+    line-height: 26px;
+    color: #8e8e93;
+    lines: 1;
+  }
+
+  .row-spacer {
+    width: 480px;
+    height: 96px;
+  }
+
+  .spacer-box {
+    width: 480px;
+    height: 96px;
+  }
+</style>

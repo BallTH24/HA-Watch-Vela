@@ -1,0 +1,469 @@
+<template>
+  <div class="page">
+    <list class="list" id="climateList">
+      <list-item type="header" class="row-header">
+        <text class="nav-title" onclick="onBack">‹ HA Hub</text>
+      </list-item>
+
+      <!-- Card 1: Hero name + room/type + giant 96x96 Power circle -->
+      <list-item type="hero" class="row-hero">
+        <div class="card hero-card">
+          <div class="hd-meta">
+            <text class="dev-name">{{name}}</text>
+            <text class="dev-room" show="{{showRoom}}">{{roomText}}</text>
+          </div>
+          <div class="pwr-btn {{isOn ? 'pwr-on' : 'pwr-off'}}" onclick="onTogglePower">
+            <image class="pwr-icon" src="/common/ic_power.png"></image>
+          </div>
+        </div>
+      </list-item>
+
+      <!-- Card 2: Temperature stepper with flat solid bar (NO ticks/gradient/border) -->
+      <list-item type="stepper" class="row-card">
+        <div class="card ctrl-card">
+          <div class="title-row" if="{{!pending}}">
+            <text class="title-muted">อุณหภูมิ | </text>
+            <text class="title-val">{{temp}}°C</text>
+          </div>
+          <text class="title-pending" if="{{pending}}">{{stepperTitle}}</text>
+          <div class="stepper-row">
+            <div class="step-btn" onclick="onStep(-1)">
+              <text class="step-sym">−</text>
+            </div>
+            <div class="prog-track">
+              <div class="prog-fill {{fillCls}} {{isOn ? 'fill-on' : 'fill-off'}}" show="{{fillCls !== 'pb-0'}}"></div>
+            </div>
+            <div class="step-btn" onclick="onStep(1)">
+              <text class="step-sym">+</text>
+            </div>
+          </div>
+        </div>
+      </list-item>
+
+      <!-- Card 3: Modes (4 true 82x82 circles: Cool / Dry / Fan / Off) -->
+      <list-item type="modes" class="row-card">
+        <div class="card ctrl-card">
+          <div class="title-row">
+            <text class="title-muted">โหมด | </text>
+            <text class="title-mode">{{modeLabel}}</text>
+          </div>
+          <div class="mode-row">
+            <div class="mode-pill {{mode === 'cool' ? 'mode-blue' : ''}}" onclick="onMode('cool')">
+              <text class="mode-short">Cool</text>
+            </div>
+            <div class="mode-pill {{mode === 'dry' ? 'mode-blue' : ''}}" onclick="onMode('dry')">
+              <text class="mode-short">Dry</text>
+            </div>
+            <div class="mode-pill {{mode === 'fan_only' ? 'mode-blue' : ''}}" onclick="onMode('fan_only')">
+              <text class="mode-short">Fan</text>
+            </div>
+            <div class="mode-pill {{mode === 'off' ? 'mode-red' : ''}}" onclick="onMode('off')">
+              <text class="mode-short">Off</text>
+            </div>
+          </div>
+        </div>
+      </list-item>
+
+      <list-item type="spacer" class="row-spacer">
+        <div class="spacer-box"></div>
+      </list-item>
+    </list>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+
+export default {
+  public: { eid: '' },
+  private: {
+    entityId: '',
+    name: 'เครื่องปรับอากาศ',
+    roomText: 'เครื่องปรับอากาศ',
+    showRoom: false,
+    isOn: false,
+    mode: 'off',
+    temp: 25,
+    minTemp: 16,
+    maxTemp: 30,
+    fillCls: 'pb-60',
+    stepperTitle: 'กำลังสั่ง...',
+    modeLabel: 'Off',
+    pending: false
+  },
+
+  onInit() {
+    this._hidden = false
+    this._unsub = null
+    this.entityId = this.eid || this.$app.$def.bridge.getActiveEntity()
+  },
+
+  onShow() {
+    this._hidden = false
+    if (!this._unsub) {
+      this._unsub = this.$app.$def.bridge.subscribe(() => {
+        if (!this._hidden) this.refresh()
+      })
+    }
+    this.refresh()
+  },
+
+  onHide() {
+    this._hidden = true
+    this.dropSub()
+  },
+
+  onDestroy() {
+    this._hidden = true
+    this.dropSub()
+  },
+
+  dropSub() {
+    if (this._unsub) {
+      this._unsub()
+      this._unsub = null
+    }
+  },
+
+  refresh() {
+    try {
+      const def = this.$app.$def
+      const item = def.bridge.getItem(this.entityId)
+      this.pending = def.bridge.isEntityPending(this.entityId)
+      if (!item) {
+        this.stepperTitle = this.pending ? 'กำลังสั่ง...' : 'ไม่พบข้อมูล'
+        this.modeLabel = this.pending ? 'กำลังสั่ง...' : 'ไม่พบข้อมูล'
+        return
+      }
+      this.name = String(item.n || this.entityId).trim()
+      const room = item.rm ? String(item.rm).trim() : 'เครื่องปรับอากาศ'
+      this.roomText = room
+      this.showRoom = room !== '' && room !== this.name
+      this.mode = String(item.st || 'off').toLowerCase()
+      this.isOn = def.proto.isItemActive(item)
+      const minT = Number(item.tmn)
+      const maxT = Number(item.tmx)
+      this.minTemp = !isNaN(minT) ? Math.round(minT) : 16
+      this.maxTemp = (!isNaN(maxT) && maxT > this.minTemp) ? Math.round(maxT) : 30
+      const rawTemp = Number(item.v)
+      if (!isNaN(rawTemp) && rawTemp >= this.minTemp && rawTemp <= this.maxTemp) {
+        this.temp = Math.round(rawTemp)
+      }
+      this.fillCls = def.proto.progressClass(this.temp, this.minTemp, this.maxTemp)
+      this.stepperTitle = 'กำลังสั่ง...'
+      this.modeLabel = this.pending ? 'กำลังสั่ง...' : def.proto.stateLabelThai(item)
+    } catch (e) {
+      this.modeLabel = 'err'
+    }
+  },
+
+  onTogglePower() {
+    if (!this.entityId || this.pending) return
+    this.pending = true
+    this.stepperTitle = 'กำลังสั่ง...'
+    const svc = this.isOn ? 'turn_off' : 'turn_on'
+    this.$app.$def.bridge.callService('climate', svc, this.entityId, null)
+  },
+
+  onStep(delta) {
+    if (!this.entityId || this.pending) return
+    const next = Math.round(this.$app.$def.proto.clamp(this.temp + delta, this.minTemp, this.maxTemp))
+    this.pending = true
+    this.stepperTitle = 'กำลังสั่ง ' + next + '°C...'
+    this.$app.$def.bridge.callService('climate', 'set_temperature', this.entityId, { temperature: next })
+  },
+
+  onMode(target) {
+    if (!this.entityId || this.pending) return
+    this.pending = true
+    this.modeLabel = 'กำลังสั่ง...'
+    if (target === 'off') {
+      this.$app.$def.bridge.callService('climate', 'turn_off', this.entityId, null)
+    } else {
+      this.$app.$def.bridge.callService('climate', 'set_hvac_mode', this.entityId, { hvac_mode: target })
+    }
+  },
+
+  onBack() {
+    router.back()
+  }
+}
+</script>
+
+<style>
+  .page {
+    width: 480px;
+    height: 480px;
+    background-color: #000000;
+  }
+
+  .list {
+    width: 480px;
+    height: 480px;
+    background-color: #000000;
+  }
+
+  /* Frameless Xiaomi Smart Hub header directly on #000000 */
+  .row-header {
+    width: 480px;
+    height: 98px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding-top: 32px;
+    padding-bottom: 12px;
+  }
+
+  .nav-title {
+    font-size: 28px;
+    line-height: 36px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .card {
+    width: 396px;
+    border-radius: 36px;
+    background-color: #222224;
+  }
+
+  .row-hero {
+    width: 480px;
+    height: 198px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .hero-card {
+    height: 184px;
+    padding-left: 24px;
+    padding-right: 24px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .hd-meta {
+    width: 236px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .dev-name {
+    width: 236px;
+    font-size: 28px;
+    line-height: 36px;
+    font-weight: bold;
+    color: #ffffff;
+    lines: 2;
+    text-overflow: ellipsis;
+  }
+
+  .dev-room {
+    width: 236px;
+    font-size: 22px;
+    line-height: 30px;
+    color: #9e9ea3;
+    margin-top: 6px;
+    lines: 1;
+    text-overflow: ellipsis;
+  }
+
+  .pwr-btn {
+    width: 96px;
+    height: 96px;
+    border-radius: 48px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .pwr-on {
+    background-color: #00d66c;
+  }
+
+  .pwr-off {
+    background-color: #38383a;
+  }
+
+  .pwr-icon {
+    width: 42px;
+    height: 42px;
+  }
+
+  .row-card {
+    width: 480px;
+    height: 182px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .ctrl-card {
+    height: 168px;
+    padding-left: 22px;
+    padding-right: 22px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .title-row {
+    width: 352px;
+    height: 34px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    margin-bottom: 14px;
+  }
+
+  .title-muted {
+    font-size: 24px;
+    line-height: 32px;
+    color: #9e9ea3;
+    lines: 1;
+  }
+
+  .title-val {
+    font-size: 26px;
+    line-height: 34px;
+    font-weight: bold;
+    color: #ffffff;
+    lines: 1;
+  }
+
+  .title-mode {
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: bold;
+    color: #ffffff;
+    lines: 1;
+  }
+
+  .title-pending {
+    width: 352px;
+    height: 34px;
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: bold;
+    color: #ffffff;
+    margin-bottom: 14px;
+    lines: 1;
+  }
+
+  .stepper-row {
+    width: 352px;
+    height: 86px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .step-btn {
+    width: 86px;
+    height: 86px;
+    border-radius: 43px;
+    background-color: #38383a;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .step-sym {
+    font-size: 44px;
+    line-height: 48px;
+    font-weight: bold;
+    color: #ffffff;
+  }
+
+  /* Pure flat solid track (NO border/gradient/ticks) so Watch S4 never renders vertical stripes */
+  .prog-track {
+    width: 156px;
+    height: 18px;
+    border-radius: 9px;
+    background-color: #323235;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .prog-fill {
+    height: 18px;
+    border-radius: 9px;
+  }
+
+  .fill-on {
+    background-color: #00d66c;
+  }
+
+  .fill-off {
+    background-color: #5e5e62;
+  }
+
+  .pb-0 { width: 0px; }
+  .pb-10 { width: 16px; }
+  .pb-20 { width: 31px; }
+  .pb-25 { width: 39px; }
+  .pb-33 { width: 51px; }
+  .pb-40 { width: 62px; }
+  .pb-50 { width: 78px; }
+  .pb-60 { width: 94px; }
+  .pb-67 { width: 105px; }
+  .pb-75 { width: 117px; }
+  .pb-80 { width: 125px; }
+  .pb-90 { width: 140px; }
+  .pb-100 { width: 156px; }
+
+  /* 4 true circles (82x82) + 3x8px gaps = 352px exact inner width */
+  .mode-row {
+    width: 352px;
+    height: 82px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .mode-pill {
+    width: 82px;
+    height: 82px;
+    border-radius: 41px;
+    background-color: #38383a;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .mode-blue {
+    background-color: #0084ff;
+  }
+
+  .mode-red {
+    background-color: #e53935;
+  }
+
+  .mode-short {
+    font-size: 21px;
+    line-height: 28px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+  }
+
+  .row-spacer {
+    width: 480px;
+    height: 120px;
+  }
+
+  .spacer-box {
+    width: 480px;
+    height: 120px;
+  }
+</style>

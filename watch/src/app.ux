@@ -1,0 +1,518 @@
+<script>
+import interconnect from '@system.interconnect'
+import storage from '@system.storage'
+import vibrator from '@system.vibrator'
+import prompt from '@system.prompt'
+import * as proto from './common/protocol'
+import {
+  CMD_TIMEOUT_MS,
+  MSG_TYPE,
+  STORAGE_KEY_STATE,
+  createChunkBuffer,
+  errHintThai,
+  feedChunk,
+  safeJsonParse
+} from './common/protocol'
+
+// Singleton runtime lives exclusively in app.ux (this.$app.$def) so rspack/aiotpack
+// does NOT duplicate interconnect, cache, or timer logic into every page .jsc bundle.
+
+function makeBridge() {
+  let conn = null
+  let ready = false
+  let lastError = ''
+  let diagCode = -1
+  let stateTs = 0
+  let hasLoaded = false
+  let lastSyncAt = 0
+  let lastLatencyMs = 0
+  let pendingGetAt = 0
+  let seq = 1
+  let items = []
+  let activeEntityId = ''
+  let lastSavedJson = ''
+  let chunkBuf = createChunkBuffer()
+
+  // Map<id, { id, entityId, timer, sentAt, cb }>
+  const pending = {}
+  let pendingCount = 0
+  let listeners = []
+  let pollRetryTimer = null
+  let destroyed = false
+
+  function emit(evt) {
+    const snapshot = listeners.slice()
+    for (let i = 0; i < snapshot.length; i++) {
+      try {
+        snapshot[i](evt)
+      } catch (e) {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  function vibrateShort() {
+    try {
+      vibrator.vibrate({
+        mode: 'short',
+        fail: function (data, code) {
+          lastError = proto.formatErr(data, code, 'vibrate')
+        }
+      })
+    } catch (e) {
+      // ignore on simulators without vibrator
+    }
+  }
+
+  function toast(msg, ms) {
+    try {
+      prompt.showToast({
+        message: String(msg || ''),
+        duration: ms || 1800,
+        fail: function (data, code) {
+          lastError = proto.formatErr(data, code, 'showToast')
+        }
+      })
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  function persistState() {
+    try {
+      const payload = JSON.stringify({ ts: stateTs, items: items })
+      if (payload === lastSavedJson) return
+      lastSavedJson = payload
+      storage.set({
+        key: STORAGE_KEY_STATE,
+        value: payload,
+        success: function () {},
+        fail: function (data, code) {
+          lastError = proto.formatErr(data, code, 'storage.set')
+        }
+      })
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  function loadCachedState() {
+    try {
+      storage.get({
+        key: STORAGE_KEY_STATE,
+        default: '',
+        success: function (data) {
+          const parsed = safeJsonParse(data)
+          if (parsed && Array.isArray(parsed.items)) {
+            items = parsed.items
+            stateTs = Number(parsed.ts) || 0
+            lastSavedJson = typeof data === 'string' ? data : ''
+            hasLoaded = true
+            emit({ type: 'state', cached: true })
+          }
+        },
+        fail: function (data, code) {
+          lastError = proto.formatErr(data, code, 'storage.get')
+        }
+      })
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  function clearPendingTimer(id) {
+    const rec = pending[id]
+    if (!rec) return null
+    if (rec.timer) {
+      clearTimeout(rec.timer)
+      rec.timer = null
+    }
+    delete pending[id]
+    if (pendingCount > 0) pendingCount -= 1
+    return rec
+  }
+
+  function clearAllTimers() {
+    if (pollRetryTimer) {
+      clearTimeout(pollRetryTimer)
+      pollRetryTimer = null
+    }
+    const keys = Object.keys(pending)
+    for (let i = 0; i < keys.length; i++) {
+      clearPendingTimer(keys[i])
+    }
+  }
+
+  function applyStatePayload(msg) {
+    const list = Array.isArray(msg.items) ? msg.items : []
+    items = list
+    stateTs = Number(msg.ts) || Math.floor(Date.now() / 1000)
+    hasLoaded = true
+    ready = true
+    diagCode = 0
+    lastSyncAt = Date.now()
+    if (pendingGetAt > 0) {
+      lastLatencyMs = Math.max(0, lastSyncAt - pendingGetAt)
+      pendingGetAt = 0
+    }
+    lastError = ''
+    persistState()
+    emit({ type: 'state', cached: false })
+  }
+
+  function handleIncoming(raw) {
+    const msg = safeJsonParse(raw)
+    if (!msg || !msg.t) return
+
+    if (msg.t === MSG_TYPE.STATE_CHUNK) {
+      const joined = feedChunk(chunkBuf, msg)
+      if (joined) {
+        const inner = safeJsonParse(joined)
+        if (inner && inner.t === MSG_TYPE.STATE) {
+          applyStatePayload(inner)
+        }
+      }
+      return
+    }
+
+    if (msg.t === MSG_TYPE.STATE) {
+      applyStatePayload(msg)
+      return
+    }
+
+    if (msg.t === MSG_TYPE.ACK) {
+      const id = String(msg.id)
+      const rec = clearPendingTimer(id)
+      const ok = !!msg.ok
+      ready = true
+      diagCode = 0
+      const err = msg.err ? String(msg.err) : ''
+      if (rec && rec.sentAt > 0) {
+        lastLatencyMs = Math.max(0, Date.now() - rec.sentAt)
+      }
+      if (!ok) {
+        lastError = errHintThai(0, err || 'สั่งงานไม่สำเร็จ')
+        toast(lastError, 2400)
+      } else {
+        lastError = ''
+      }
+      emit({
+        type: 'ack',
+        id: Number(id),
+        entityId: rec ? rec.entityId : '',
+        ok: ok,
+        err: err
+      })
+      if (rec && typeof rec.cb === 'function') {
+        try {
+          rec.cb(ok, err)
+        } catch (e) {
+          // ignore
+        }
+      }
+    }
+  }
+
+  function initInterconnect() {
+    if (conn) return
+    try {
+      conn = interconnect.instance()
+      conn.onmessage = function (evt) {
+        if (destroyed) return
+        ready = true
+        diagCode = 0
+        if (evt === null || evt === undefined) return
+        const payload = evt.data !== undefined && evt.data !== null ? evt.data : evt
+        handleIncoming(payload)
+      }
+      conn.onopen = function () {
+        if (destroyed) return
+        ready = true
+        diagCode = 0
+        lastError = ''
+        emit({ type: 'conn' })
+        // Auto-sync once when pipe opens
+        requestState(true)
+      }
+      conn.onclose = function (evt) {
+        if (destroyed) return
+        ready = false
+        if (evt) {
+          lastError = proto.formatErr(evt, -1, 'onclose')
+        }
+        emit({ type: 'conn' })
+      }
+      conn.onerror = function (err) {
+        if (destroyed) return
+        ready = false
+        const code = err && typeof err.code === 'number'
+          ? err.code
+          : (err && typeof err.errCode === 'number' ? err.errCode : -1)
+        diagCode = code
+        lastError = proto.formatErr(err, code, 'onerror')
+        emit({ type: 'conn' })
+      }
+      if (typeof conn.getReadyState === 'function') {
+        conn.getReadyState({
+          success: function (res) {
+            ready = !!(res && res.status === 1)
+            diagCode = ready ? 0 : -1
+            emit({ type: 'conn' })
+            if (ready && !destroyed) {
+              requestState(true)
+            }
+          },
+          fail: function (data, code) {
+            ready = false
+            const c = typeof code === 'number'
+              ? code
+              : (data && typeof data.code === 'number' ? data.code : -1)
+            diagCode = c
+            lastError = proto.formatErr(data, c, 'getReadyState')
+            emit({ type: 'conn' })
+          }
+        })
+      }
+    } catch (e) {
+      ready = false
+      diagCode = 1000
+      lastError = 'interconnect init failed'
+    }
+  }
+
+  function sendJson(obj, onFail) {
+    if (!conn) initInterconnect()
+    if (!conn) {
+      if (onFail) onFail(-1, 'send -> -1: ไม่พบ interconnect')
+      return
+    }
+    // CRITICAL (Xiaomi Vela Watch S4): interconnect.send({ data }) MUST be a plain JS Object,
+    // NOT a JSON.stringify() string — passing a string fails with code 202 ("invalid data").
+    const clean = proto.sanitizeObject(obj)
+    const apiLabel = clean && clean.t ? ('send(' + clean.t + ')') : 'send'
+    if (!clean) {
+      if (onFail) onFail(202, apiLabel + ' -> 202: invalid object')
+      return
+    }
+    try {
+      conn.send({
+        data: clean,
+        success: function () {
+          diagCode = 0
+          ready = true
+          lastError = ''
+        },
+        fail: function (data, code) {
+          const c = typeof code === 'number'
+            ? code
+            : (data && typeof data.code === 'number' ? data.code : -1)
+          diagCode = c
+          ready = false
+          const msg = proto.formatErr(data, c, apiLabel)
+          lastError = msg
+          emit({ type: 'conn' })
+          if (onFail) onFail(c, msg)
+        }
+      })
+    } catch (e) {
+      const msg = proto.formatErr(e, -1, apiLabel)
+      lastError = msg
+      if (onFail) onFail(-1, msg)
+    }
+  }
+
+  function requestState(silent) {
+    if (!silent) vibrateShort()
+    pendingGetAt = Date.now()
+    if (!silent) {
+      emit({ type: 'syncing' })
+    }
+    sendJson({ t: MSG_TYPE.GET }, function (code, msg) {
+      pendingGetAt = 0
+      if (!silent) toast(msg, 2200)
+      emit({ type: 'state_err', code: code, err: msg })
+    })
+  }
+
+  function callService(domain, service, entityId, params, cb) {
+    vibrateShort()
+    const id = seq
+    seq = seq >= 99999 ? 1 : seq + 1
+    const sentAt = Date.now()
+
+    // Cancel stale request for same entity so UI stays deterministic
+    const existingKeys = Object.keys(pending)
+    for (let i = 0; i < existingKeys.length; i++) {
+      const k = existingKeys[i]
+      if (pending[k] && pending[k].entityId === entityId) {
+        clearPendingTimer(k)
+      }
+    }
+
+    const timer = setTimeout(function () {
+      const rec = clearPendingTimer(String(id))
+      if (!rec) return
+      lastError = errHintThai(0, 'timeout')
+      toast(lastError, 2400)
+      emit({
+        type: 'ack',
+        id: id,
+        entityId: entityId,
+        ok: false,
+        err: 'timeout'
+      })
+      if (typeof rec.cb === 'function') {
+        try {
+          rec.cb(false, 'timeout')
+        } catch (e) {
+          // ignore
+        }
+      }
+    }, CMD_TIMEOUT_MS)
+
+    pending[String(id)] = {
+      id: id,
+      entityId: entityId,
+      timer: timer,
+      sentAt: sentAt,
+      cb: cb
+    }
+    pendingCount += 1
+    emit({ type: 'pending', id: id, entityId: entityId })
+
+    const payload = {
+      t: MSG_TYPE.CALL,
+      id: id,
+      d: String(domain),
+      s: String(service),
+      e: String(entityId)
+    }
+    if (params && typeof params === 'object') {
+      payload.p = params
+    }
+
+    sendJson(payload, function (code, msg) {
+      const rec = clearPendingTimer(String(id))
+      if (!rec) return
+      toast(msg, 2200)
+      emit({
+        type: 'ack',
+        id: id,
+        entityId: entityId,
+        ok: false,
+        err: msg
+      })
+      if (typeof rec.cb === 'function') {
+        try {
+          rec.cb(false, msg)
+        } catch (e) {
+          // ignore
+        }
+      }
+    })
+    return id
+  }
+
+  function isEntityPending(entityId) {
+    if (!entityId) return false
+    const keys = Object.keys(pending)
+    for (let i = 0; i < keys.length; i++) {
+      if (pending[keys[i]] && pending[keys[i]].entityId === entityId) {
+        return true
+      }
+    }
+    return false
+  }
+
+  function getItem(entityId) {
+    for (let i = 0; i < items.length; i++) {
+      if (items[i] && items[i].id === entityId) return items[i]
+    }
+    return null
+  }
+
+  function subscribe(fn) {
+    if (typeof fn !== 'function') return function () {}
+    listeners.push(fn)
+    return function () {
+      const next = []
+      for (let i = 0; i < listeners.length; i++) {
+        if (listeners[i] !== fn) next.push(listeners[i])
+      }
+      listeners = next
+    }
+  }
+
+  function init() {
+    destroyed = false
+    loadCachedState()
+    initInterconnect()
+    // requestState(true) is triggered automatically by getReadyState(status=1) or onopen
+    // to avoid cold-start send errors when the Bluetooth pipe is not open yet.
+  }
+
+  function teardown() {
+    destroyed = true
+    clearAllTimers()
+    listeners = []
+    if (conn) {
+      try {
+        conn.onmessage = null
+        conn.onopen = null
+        conn.onclose = null
+        conn.onerror = null
+      } catch (e) {
+        // ignore
+      }
+      conn = null
+    }
+  }
+
+  return {
+    init: init,
+    teardown: teardown,
+    subscribe: subscribe,
+    requestState: requestState,
+    callService: callService,
+    vibrateShort: vibrateShort,
+    toast: toast,
+    getItem: getItem,
+    isEntityPending: isEntityPending,
+    getItems: function () { return items.slice() },
+    hasLoadedOnce: function () { return hasLoaded },
+    getStateTs: function () { return stateTs },
+    getLastSyncAt: function () { return lastSyncAt },
+    getLastLatencyMs: function () { return lastLatencyMs },
+    isReady: function () { return ready },
+    getDiagCode: function () { return diagCode },
+    getLastError: function () { return lastError },
+    getPendingCount: function () { return pendingCount },
+    setActiveEntity: function (id) { activeEntityId = String(id || '') },
+    getActiveEntity: function () { return activeEntityId }
+  }
+}
+
+const bridge = makeBridge()
+
+export default {
+  bridge: bridge,
+  proto: proto,
+  versionName: '1.0.13',
+
+  onCreate() {
+    try {
+      bridge.init()
+    } catch (e) {
+      // keep app alive even if interconnect unavailable
+    }
+  },
+
+  onDestroy() {
+    try {
+      bridge.teardown()
+    } catch (e) {
+      // ignore
+    }
+  }
+}
+</script>
