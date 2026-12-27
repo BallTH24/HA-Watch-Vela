@@ -1,23 +1,97 @@
 # HA Watch Vela (`com.novalab.hawatch`)
 
-โปรเจกต์ควบคุม **Home Assistant** บน **Xiaomi Watch S4** (466×466, Vela QuickApp) ผ่าน **Android Companion Bridge** โดยเกาะท่อ XMS ของ **Mi Fitness** (`com.xiaomi.wearable`) — ไม่ยิงเน็ตตรงจากนาฬิกา และไม่ต้องปิด Mi Fitness
+> **สถานะ: Beta (`v1.0.13`, `versionCode: 12`)** — แอป **HA Watch** สำหรับควบคุม **Home Assistant** บนนาฬิกา Xiaomi ที่รัน **HyperOS / Vela QuickApp (`.rpk`)** ผ่านแอปคู่บนมือถือ **Android** โดยเกาะท่อ XMS ของ **Mi Fitness** (`com.xiaomi.wearable`) — ไม่เรียกเน็ตตรงจากนาฬิกา และไม่ต้องปิด Mi Fitness
 
-## โครงสร้างโปรเจกต์
+---
 
-- `watch/` — Vela QuickApp (สไตล์ Xiaomi Home / Smart Hub พื้น `#000000` การ์ด `#242428` มุมมน, 6 micro-pages: `index` (2×2 circular Hub grid / card list เมื่อ > 4 อุปกรณ์), `climate`, `fan`, `purifier`, `vacuum`, `sync` + `app.ux` singleton runtime, เหลือ `glow_push.png` เฉพาะหน้า `sync`/empty state, QuickJS bytecode `.jsc`)
-- `android/` — Kotlin + Jetpack Compose Material 3 Dark Companion App (`XiaomiXmsClient`, `HaConfigStore`, `HaApiClient`, `HaBridgeHandler` พร้อมรองรับ `purifier` + optional `room` + optional `pm25SensorId`, optional `BridgeForegroundService`)
-- `scripts/gen-shared-signing.sh` — สร้าง RSA-2048 ชุดเดียวสำหรับเซ็นทั้ง `.rpk` (PEM) และ `.apk` (PKCS12) พร้อมเทียบ SHA-1 DER
-- `scripts/gen-assets.py` — สร้าง `glow_menu.png`, `glow_push.png` (480×480 lossless RGB ไม่มี noise/alpha), `chevron_right.png` (28px), ไอคอนอุปกรณ์ (48px), `icon.png` (192px)
-- `scripts/verify-artifacts.sh` — ตรวจสอบ `.rpk` (`.jsc`, singleton size, PNG mode/total) และ `.apk` (single signer + SHA-1 ตรงกัน 100%)
-- `sign/` & `watch/sign/` — **[gitignored]** คีย์และ `signing.env` ที่สร้างในเครื่องเท่านั้น
+## ภาพรวมและความสามารถ (Overview & Features)
 
-## ขั้นตอน Build
+- **เชื่อมต่อผ่าน Mi Fitness XMS Bridge**: นาฬิกาสื่อสารกับแอปคู่บน Android ผ่าน `@system.interconnect` (`c=20, d=8/9`) ไม่ต้องเปิด Wi-Fi/เน็ตตรงจากนาฬิกา
+- **ตั้งค่า Home Assistant ด้วยตัวเอง**: ผู้ใช้กรอก **HA Base URL** และ **Long-Lived Access Token** ของตัวเองผ่านแอปมือถือ (ไม่มีการ hardcode ลงโค้ดหรือ `.rpk`)
+- **หน้าหลักสไตล์ Xiaomi Smart Hub**: พื้นดำ `#000000` วงกลมไอคอนสีเทาเข้มเป็นกลาง `#28282b` สลับกริด **2×2** (1–4 อุปกรณ์) และ **3 คอลัมน์** (5+ อุปกรณ์) พร้อมจุดสถานะสีเขียว `#00d66c` เฉพาะอุปกรณ์ที่เปิดอยู่ และป้าย badge อัตโนมัติเมื่อมีไอคอนประเภทเดียวกันซ้ำกัน (เช่น เครื่องลดความชื้น 2 ตัว)
+- **หน้าควบคุมอุปกรณ์ที่มีอยู่จริงในโค้ดปัจจุบัน**:
+  - **เครื่องปรับอากาศ (`climate`)** — เปิด/ปิด, ปรับอุณหภูมิ `−/+`, แถบระดับเรียบ, เลือกโหมด `Cool / Dry / Fan / Off`
+  - **พัดลม (`fan`)** — เปิด/ปิด, ปรับความเร็วเป็นขั้นตาม `percentage_step`, เลือกโหมด `ลมตรง / ธรรมชาติ`
+  - **เครื่องฟอกอากาศ (`purifier`)** — เปิด/ปิด, แสดงค่า PM2.5 *(เมื่อตั้งค่า `pm25SensorId` หรือมี attribute `pm25`/`pm2_5`)*, เลือกโหมด `Auto / Sleep / Fav`
+  - **เครื่องลดความชื้น (`dehumidifier`)** — แยกไอคอนเฉพาะ (`ic_dehumidifier.png`) และสั่งสลับเปิด/ปิดเร็วผ่านโดเมน `switch`
+  - **หุ่นยนต์ดูดฝุ่น (`vacuum`)** — แสดงแบตเตอรี่และสถานะ, ปุ่ม `เริ่มดูด / พัก / กลับแท่น` พร้อมไฮไลต์ตามสถานะจริง
+  - **สวิตช์ / ไฟ (`switch`, `light`)** — แตะเปิด/ปิด (toggle) ได้ทันทีจากหน้ากริด
+  - **หน้าเชื่อมต่อ (`sync`)** — ดูสถานะ Bridge, Latency, เวลาซิงก์ล่าสุด, ปุ่มดึงสถานะใหม่ และรหัสวินิจฉัย XMS
+- **QuickJS Bytecode (`.jsc`)**: รวบ singleton runtime ไว้ที่ `watch/src/app.ux` และ build ด้วย `--enable-jsc --drop-console true` เพื่อความลื่นและลดการใช้หน่วยความจำบนนาฬิกา
+
+### ข้อมูลจาก `watch/src/manifest.json`
+
+| ฟิลด์ | ค่าปัจจุบัน |
+| :--- | :--- |
+| `package` | `com.novalab.hawatch` |
+| `versionName` / `versionCode` | `1.0.13` / `12` |
+| `deviceTypeList` | `["watch"]` |
+| `designWidth` | `480` |
+| `minPlatformVersion` | `1200` |
+| `features` | `system.router`, `system.storage`, `system.interconnect`, `system.prompt`, `system.vibrator` |
+
+---
+
+## ตารางรุ่นที่รองรับ (Compatibility — Beta)
+
+| อุปกรณ์ | สถานะ | หมายเหตุ |
+| :--- | :--- | :--- |
+| **Xiaomi Watch S4 (`o62`, 466×466)** | **Tested** | ทดสอบจริงแล้ว ทั้งการซิงก์และสั่งงานอุปกรณ์ (อ้างอิง `designWidth: 480`, `minPlatformVersion: 1200` ใน `manifest.json`) |
+| **Xiaomi Watch S3** และนาฬิกาจอกลม 466×466 รุ่นอื่นที่รัน Vela QuickApp | **Untested** | คาดว่าสัดส่วนจอน่าจะเข้ากันได้ แต่ยังไม่ได้ทดสอบจริง พฤติกรรมเฟิร์มแวร์, `system.interconnect` และการ sideload อาจต่างกันตามรุ่นหรือภูมิภาค |
+| **Redmi Watch 4 / 5** และ **Smart Band 8 Pro / 9 Pro** (จอสี่เหลี่ยม, ~336×480 สำหรับรุ่น Pro) | **Planned / Needs layout override** | UI ปัจจุบันเว้นระยะขอบเผื่อจอกลมไว้ และรุ่น Lite/Active บางรุ่นอาจไม่รองรับ QuickApp |
+| **Smart Band 9 / 10** (จอแคบยาว, ~192×490) | **Not yet supported** | เลย์เอาต์การ์ด/กริดปัจจุบันกว้างเกินไป และต้องตรวจความเข้ากันได้ของ `minPlatformVersion` กับ `system.interconnect` เพิ่มเติม |
+| **Xiaomi Watch 2 / 2 Pro** และนาฬิกา Wear OS รุ่นอื่น | **Unsupported** | ไม่รองรับไฟล์ `.rpk` (Vela QuickApp) |
+
+> **หมายเหตุฝั่งมือถือ (Android Companion):** รองรับมือถือ Android ที่ติดตั้ง **Mi Fitness (`com.xiaomi.wearable`)** และจับคู่กับนาฬิกาที่รองรับได้ แนะนำให้ตั้งค่าการจัดการแบตเตอรี่ของระบบไม่ให้ปิดการทำงานเบื้องหลังของทั้ง **HA Watch Bridge** และ **Mi Fitness**
+
+---
+
+## ข้อกำหนดและวิธีติดตั้ง (Installation — Beta)
+
+### ดาวน์โหลด
+- ไฟล์ติดตั้งเวอร์ชัน Beta (ถ้ามีการเผยแพร่ Release): <https://github.com/BallTH24/HA-Watch-Vela/releases>
+
+### ขั้นตอนติดตั้ง
+1. **ติดตั้งทั้ง 2 ฝั่งให้คู่กัน** — ต้องติดตั้งไฟล์ **`.apk`** บนมือถือ Android **คู่กับ** sideload ไฟล์ **`.rpk`** บนนาฬิกาที่ **เซ็นด้วยคีย์/ลายเซ็นเดียวกัน (`com.novalab.hawatch`)** เท่านั้น มิฉะนั้น Mi Fitness XMS จะปฏิเสธการเชื่อมต่อ (`SIGNATURE_VERIFY_FAILED`)
+2. **คำเตือน Play Protect** — เนื่องจากเป็นแอปนอก Play Store มือถือ Android อาจขึ้นคำเตือนจาก **Google Play Protect** ระหว่างติดตั้ง `.apk` (ตรวจสอบแหล่งที่มาให้แน่ใจก่อนกดยืนยันติดตั้ง)
+3. **ตั้งค่าหลังติดตั้ง** — เปิดแอป **HA Watch Bridge** บนมือถือ, กรอก Home Assistant URL และ Long-Lived Access Token, กดดึงรายการ Entity และเลือกอุปกรณ์ที่ต้องการอนุญาต (allowlist) แล้วเปิดแอป **HA Watch** บนนาฬิกาเพื่อซิงก์
+4. **ตั้งค่าเบื้องหลัง** — อนุญาตไม่ให้ระบบประหยัดพลังงานปิดแอป HA Watch Bridge และ Mi Fitness
+
+---
+
+## โครงสร้างโปรเจกต์และการรองรับหลายทรงจอ (Architecture / Roadmap)
+
+```text
+HA-Watch-Vela/
+├── android/                  # Kotlin + Compose Companion App (core กลาง, แชร์ข้ามรุ่นได้)
+│   └── ...                   #   XiaomiXmsClient, HaConfigStore, HaApiClient, HaBridgeHandler
+├── watch/                    # Vela QuickApp (.rpk)
+│   └── src/
+│       ├── app.ux            # Singleton runtime (interconnect, cache, timeout) — core กลาง
+│       ├── common/
+│       │   ├── protocol.js   # โปรโตคอล JSON, chunking, helper แปลงสถานะ — core กลาง
+│       │   └── *.png         # ไอคอนอุปกรณ์, glow_push.png (RGB lossless), icon.png (RGBA วงกลม)
+│       └── pages/            # UI 6 หน้า: index, climate, fan, purifier, vacuum, sync
+└── scripts/
+    ├── gen-shared-signing.sh # สร้าง RSA-2048 ชุดเดียวสำหรับเซ็น .rpk (PEM) และ .apk (PKCS12)
+    ├── gen-assets.py         # สร้างภาพพื้นหลัง glow_push.png และไอคอนนาฬิกา
+    ├── gen-android-icons.py  # สร้าง launcher icons ฝั่ง Android
+    └── verify-artifacts.sh   # ตรวจ .rpk (.jsc, PNG) และ .apk (single signer + SHA-1 ตรงกัน)
+```
+
+- **Shared Core สำหรับหลายรุ่น**: `android/`, `watch/src/app.ux` และ `watch/src/common/protocol.js` ใช้ร่วมกันได้ทุกรุ่นที่เชื่อมผ่าน Mi Fitness XMS
+- **Multi-form-factor Roadmap**: การรองรับจอสี่เหลี่ยม (Redmi Watch / Band Pro) และจอแคบยาว (Smart Band) ในอนาคตจะแยกทำเฉพาะ **UI overlay** ตามทรงจอโดยไม่แก้ core การเชื่อมต่อและ Allowlist
+- **Phase 2 Stub**: เตรียมสัญญา `CameraSnapshotContract` / `CameraSnapshotProvider` (Android) และ `CAM_PROTO` (`protocol.js`) สำหรับดึงภาพ Snapshot กล้อง CCTV ผ่าน HA `camera_proxy` (≤ 240×240, JPEG ≤ 48 KB, Base64 chunk ≤ 2,400 chars) — ยังไม่เปิดใช้งานใน UI เวอร์ชันนี้
+
+---
+
+## ขั้นตอน Build จากซอร์สโค้ด
 
 ```bash
-# 1) สร้างคีย์ชุดเดียว (ทำครั้งเดียว หรือใส่ --force เมื่อต้องการหมุนคีย์)
+# 1) สร้างคีย์เซ็นชุดเดียวในเครื่อง (gitignored — ห้าม commit)
 ./scripts/gen-shared-signing.sh
 
-# 2) สร้างไฟล์ภาพ OLED aurora และไอคอน
+# 2) สร้างไฟล์ภาพและไอคอน (ถ้าต้องการ regenerate)
 python3 ./scripts/gen-assets.py
 
 # 3) Build ฝั่งนาฬิกา (.rpk release พร้อม .jsc bytecode)
@@ -25,32 +99,31 @@ cd watch && npm install && npm run release && cd ..
 
 # 4) Build ฝั่ง Android (debug + release APK)
 cd android
-export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
-export GRADLE_USER_HOME="/Volumes/UGREEN M.2/Dev/.gradle"
+export JAVA_HOME="<path-to-openjdk-21>"
 ./gradlew assembleDebug assembleRelease
 cd ..
 
-# 5) ตรวจสอบไฟล์ output ทั้งหมด + ลายเซ็นตรงกัน
+# 5) ตรวจสอบไฟล์ output และยืนยันลายเซ็นตรงกันทั้ง 2 ฝั่ง
 ./scripts/verify-artifacts.sh
 ```
 
-## ความปลอดภัยและ Cleartext HTTP (LAN / Tailscale)
+---
 
-- **ห้าม hardcode** HA Base URL หรือ Long-Lived Access Token ในโค้ด, git หรือ `.rpk`
-- Token ฝั่ง Android เข้ารหัสด้วย **Android Keystore AES-256-GCM** (เก็บ IV คู่ ciphertext, ไม่ใช้ `EncryptedSharedPreferences` ที่ deprecated)
-- บังคับ Allowlist ทั้ง `allowedEntities` และ `allowedServices` (`climate.*`, `fan.*`, `vacuum.*`, `light.toggle`, `switch.toggle`) และ clamp ช่วงค่าพารามิเตอร์ (`temperature` 16–30°C, `percentage` 0–100%) ก่อนยิง `POST /api/services/<domain>/<service>`
-- **Release build (`src/main/res/xml/network_security_config.xml`)**: `cleartextTrafficPermitted="false"` (บังคับ HTTPS เท่านั้น แนะนำเปิด **Tailscale Serve** บน RDK X5)
-- **Debug build (`src/debug/res/xml/network_security_config.xml`)**: เปิด cleartext เพื่อให้ทดสอบ `http://192.168.x.x:8123` / `http://100.x.y.z:8123` ได้ โดยใน `HaApiClient` ยังตรวจซ้ำ 2 ชั้นคือ (a) ต้องเปิด toggle อนุญาต HTTP ใน UI และ (b) host ต้องอยู่ใน RFC1918 / `100.64.0.0/10` / `*.ts.net` / `*.local` / loopback เท่านั้น (ไม่อนุญาต public HTTP)
+## สถานะ Beta และความปลอดภัย (Notes & Security)
 
-## ข้อควรทราบจาก Mi Fitness Global 3.60.0i XMS
+- **Beta**: โปรเจกต์ยังอยู่ในช่วงทดสอบ (`v1.0.13`, `versionCode: 12`) และยินดีรับฟีดแบ็ก/ผลทดสอบจากนาฬิกาหรือสายรัดข้อมือรุ่นอื่นๆ ผ่าน GitHub Issues
+- **สิ่งที่ไม่อยู่ใน Repository นี้**: เพื่อความปลอดภัย repo นี้ **ไม่ได้เก็บ** คีย์เซ็น (`sign/`, `watch/sign/`, `*.pem`, `*.p12`, `signing.env`), `local.properties`, ไฟล์ build (`*.rpk`, `*.apk`, `node_modules/`), รวมถึง Home Assistant URL หรือ Access Token ใดๆ ของผู้ใช้ (ถูกกันไว้ใน `.gitignore` ทั้งหมด)
+- **การเก็บ Token**: Token ฝั่ง Android เข้ารหัสด้วย **Android Keystore AES-256-GCM** (เก็บ IV คู่ ciphertext ไม่ใช้ `EncryptedSharedPreferences` ที่ deprecated)
+- **Allowlist & Parameter Validation**: ฝั่ง Android ตรวจทั้ง `allowedEntities` และ `allowedServices` (`climate.*`, `fan.*`, `vacuum.*`, `light.toggle`, `switch.toggle`) และปรับ/จำกัดช่วงค่าพารามิเตอร์ (เช่น อุณหภูมิ, `percentage_step`, `preset_mode`) ก่อนส่งคำขอไป Home Assistant
+- **Cleartext HTTP (LAN / Tailscale)**:
+  - **Release build** (`src/main/res/xml/network_security_config.xml`): `cleartextTrafficPermitted="false"` บังคับ **HTTPS** เท่านั้น (แนะนำใช้ Tailscale Serve หรือ reverse proxy)
+  - **Debug build** (`src/debug/res/xml/network_security_config.xml`): เปิด cleartext เพื่อทดสอบ LAN/Tailscale โดย `HaApiClient` ยังตรวจซ้ำ 2 ชั้นคือ (a) ผู้ใช้เปิด toggle อนุญาต HTTP ในหน้าตั้งค่า และ (b) host อยู่ในกลุ่ม RFC1918 / `100.64.0.0/10` / `*.ts.net` / `*.local` / loopback เท่านั้น
+
+### ข้อควรทราบทางเทคนิค (Mi Fitness Global 3.60.0i XMS)
 
 - `<queries><package android:name="com.xiaomi.wearable" /></queries>` ใน `AndroidManifest.xml`
 - Service action `com.xiaomi.wearable.XMS_WEARABLE_SERVICE`, AIDL `com.xiaomi.xms.wearable.IWearableInterface`
-- `Permission.DEVICE_MANAGER` ใช้ wire string `"data_manager"` (ไม่ใช่ `"device_manager"`), `NOTIFY` ใช้ `"notify"`
+- `Permission.DEVICE_MANAGER` ใช้ wire string `"data_manager"`, `NOTIFY` ใช้ `"notify"`
 - `tx = 14` (`registerServiceConnected`) เป็น `oneway` (`FLAG_ONEWAY`, ไม่อ่าน exception)
-- Callback ของ `INotifyCallback` (`tx = 15`) และ `IWatchAppStatusCallback` (`tx = 17/18`) ยิงกลับมาที่ **`tx = 2`**
-- Mi Fitness เทียบ raw 20-byte SHA-1 ของ `signatures[0]` และต้องมี `signatures.size == 1`
-
-## Phase 2 Roadmap (Stub พร้อมแล้ว)
-
-เตรียม `CameraSnapshotContract` / `CameraSnapshotProvider` (Android) และ `CAM_PROTO` (`watch/src/common/protocol.js`) สำหรับดึงภาพ CCTV/Hikvision/RTSP ผ่าน HA `camera_proxy` ย่อขนาด ≤ 240×240, JPEG ≤ 48 KB, Base64 chunk ≤ 2,400 chars (ยังไม่เปิดใช้งานใน UI ของ v1)
+- Callback ของ `INotifyCallback` (`tx = 15`) และ `IWatchAppStatusCallback` (`tx = 17/18`) ยิงกลับมาที่ `tx = 2`
+- Mi Fitness ตรวจสอบ raw 20-byte SHA-1 ของ `signatures[0]` และต้องมี `signatures.size == 1`
