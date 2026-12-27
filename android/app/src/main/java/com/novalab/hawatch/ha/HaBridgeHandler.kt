@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
- * Handles JSON messages from Watch S4 (c=20, d=9) and emits responses (c=20, d=8).
+ * Handles JSON messages from Xiaomi Watch (c=20, d=9) and emits responses (c=20, d=8).
  * Enforces:
  *  - strict entity allowlist (user-selected in HaConfigStore)
  *  - strict service allowlist (climate.*, fan.*, purifier->fan, vacuum.*, light.toggle, switch.toggle)

@@ -66,7 +66,7 @@ class BridgeForegroundService : Service() {
                     "HA Watch Bridge",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "รักษาการเชื่อมต่อระหว่าง Xiaomi Watch S4 และ Home Assistant"
+                    description = "รักษาการเชื่อมต่อระหว่าง Xiaomi Watch และ Home Assistant"
                     setShowBadge(false)
                 }
                 nm.createNotificationChannel(ch)
@@ -87,7 +87,7 @@ class BridgeForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setContentTitle("HA Watch Bridge กำลังทำงาน")
-            .setContentText("เชื่อมต่อ Home Assistant กับ Xiaomi Watch S4 ผ่าน Mi Fitness")
+            .setContentText("เชื่อมต่อ Home Assistant กับ Xiaomi Watch ผ่าน Mi Fitness")
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pi)

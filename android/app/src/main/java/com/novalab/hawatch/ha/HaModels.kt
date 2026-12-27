@@ -1,7 +1,7 @@
 package com.novalab.hawatch.ha
 
 /**
- * Shared protocol constants and data models for Home Assistant <-> Watch S4 bridge.
+ * Shared protocol constants and data models for Home Assistant <-> Xiaomi Watch bridge.
  * Transport uses Mi Fitness XMS channel c=20, d=8 (Phone -> Watch), d=9 (Watch -> Phone).
  */
 object HaProtocol {

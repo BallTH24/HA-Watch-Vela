@@ -260,7 +260,7 @@ private fun MainScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Xiaomi Watch S4 (com.novalab.hawatch) · Mi Fitness XMS",
+                    text = "Xiaomi Watch · HyperOS/Vela (com.novalab.hawatch) · Mi Fitness XMS",
                     fontSize = 11.sp,
                     color = Color(0xFF9AA4B8)
                 )
@@ -283,7 +283,7 @@ private fun MainScreen(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
                     label = { Text("HA Base URL (HTTPS แนะนำ)") },
-                    placeholder = { Text("https://rdkx5.tailnet.ts.net:8123") },
+                    placeholder = { Text("https://ha.example.ts.net:8123") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

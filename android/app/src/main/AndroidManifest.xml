@@ -41,7 +41,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Maintains local Home Assistant bridge connection to Xiaomi Watch S4 via Mi Fitness XMS" />
+                android:value="Maintains local Home Assistant bridge connection to Xiaomi Watch (HyperOS/Vela) via Mi Fitness XMS" />
         </service>
     </application>
 </manifest>
